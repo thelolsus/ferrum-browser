@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferrum — швидкий браузер без реклами</title>
+<meta name="description" content="Ferrum — браузер для Windows і Android на Rust: блокувальник реклами, пропуск реклами в YouTube, без вікон про cookie, автооновлення.">
+<meta property="og:title" content="Ferrum — швидкий браузер без реклами">
+<meta property="og:description" content="Браузер для Windows і Android на Rust: блокувальник реклами, пропуск реклами в YouTube, без вікон про cookie.">
+<meta property="og:image" content="https://thelolsus.github.io/ferrum-browser/shot-start.png">
+<meta property="og:url" content="https://thelolsus.github.io/ferrum-browser/">
+<meta name="theme-color" content="#0f0d0c">
+<link rel="icon" href="icon.png">
+<style>
+:root {
+  --bg: #0f0d0c; --bg-2: #171412; --card: #1c1816; --line: #2c2522;
+  --text: #f4eeea; --muted: #a89c95; --accent: #ff7a3d; --accent-2: #ffb15c;
+  --grad: linear-gradient(135deg, #ffb15c, #ff7a3d 55%, #c4450f);
+  --radius: 18px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+/* шапка */
+header {
+  position: sticky; top: 0; z-index: 10;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(14px); border-bottom: 1px solid transparent; transition: border-color .2s;
+}
+header.scrolled { border-bottom-color: var(--line); }
+header .wrap { display: flex; align-items: center; gap: 18px; height: 64px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 19px; text-decoration: none; letter-spacing: -.2px; }
+.mark {
+  width: 32px; height: 32px; border-radius: 10px; flex: none; position: relative;
+  background: linear-gradient(140deg, #f7a15a, #d24c1a 58%, #8f2c0e);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .18), 0 4px 14px rgba(210, 76, 26, .3);
+}
+.mark::after { content: "Fe"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 14px; font-weight: 800; letter-spacing: -.6px; }
+nav { margin-left: auto; display: flex; align-items: center; gap: 22px; font-size: 15px; }
+nav a { text-decoration: none; color: var(--muted); transition: color .15s; }
+nav a:hover { color: var(--text); }
+.langs { display: flex; gap: 2px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.langs button {
+  border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
+  padding: 3px 9px; border-radius: 7px; cursor: pointer;
+}
+.langs button.on { background: var(--card); color: var(--text); }
+
+/* первый экран */
+.hero { position: relative; padding: 86px 0 40px; text-align: center; overflow: hidden; }
+.hero::before {
+  content: ""; position: absolute; inset: -120px 0 auto; height: 620px; z-index: -1;
+  background: radial-gradient(800px 380px at 50% 10%, rgba(255, 122, 61, .2), transparent 70%),
+              radial-gradient(500px 260px at 80% 60%, rgba(255, 177, 92, .07), transparent 70%);
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); font-size: 14px;
+}
+.pill b { color: var(--accent-2); font-weight: 600; }
+h1 { font-size: clamp(40px, 7vw, 72px); line-height: 1.05; letter-spacing: -2px; margin: 22px 0 18px; font-weight: 800; }
+h1 .g { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lead { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 640px; margin: 0 auto 34px; }
+.cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; gap: 10px; padding: 13px 22px; border-radius: 14px;
+  font-weight: 650; text-decoration: none; font-size: 16px; border: 1px solid var(--line);
+  background: var(--card); transition: transform .15s, background .15s, border-color .15s;
+}
+.btn:hover { transform: translateY(-1px); border-color: #3d332e; }
+.btn.primary { background: var(--grad); border-color: transparent; color: #fff; box-shadow: 0 8px 28px rgba(255, 122, 61, .28); }
+.btn.primary:hover { box-shadow: 0 10px 34px rgba(255, 122, 61, .4); }
+.btn svg { width: 20px; height: 20px; flex: none; }
+.btn small { font-weight: 500; opacity: .75; font-size: 13px; }
+.sub { margin-top: 16px; color: var(--muted); font-size: 14px; }
+.sub a { color: var(--accent-2); text-decoration: none; }
+.sub a:hover { text-decoration: underline; }
+
+.shot {
+  margin: 56px auto 0; max-width: 1040px; border-radius: 16px; overflow: hidden;
+  border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .02);
+  background: var(--bg-2);
+}
+.shot img { display: block; width: 100%; height: auto; }
+
+/* разделы */
+section { padding: 90px 0 10px; }
+.h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -1px; margin: 0 0 10px; font-weight: 780; line-height: 1.15; }
+.h2-sub { color: var(--muted); margin: 0 0 40px; font-size: 17px; max-width: 620px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px;
+  transition: border-color .2s, transform .2s;
+}
+.card:hover { border-color: #3d332e; transform: translateY(-2px); }
+.ic {
+  width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 16px;
+  background: rgba(255, 122, 61, .12); color: var(--accent);
+}
+.ic svg { width: 22px; height: 22px; }
+.card h3 { margin: 0 0 6px; font-size: 18px; font-weight: 680; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; }
+
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
+.split .shot { margin: 0; }
+.list { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+.list li { display: flex; gap: 12px; color: var(--muted); }
+.list li::before {
+  content: ""; flex: none; width: 20px; height: 20px; margin-top: 3px; border-radius: 6px;
+  background: rgba(255, 122, 61, .14) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff7a3d' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center / 13px no-repeat;
+}
+.list li b { color: var(--text); font-weight: 600; }
+
+.keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.key { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 15px; }
+.key span { color: var(--muted); }
+kbd {
+  font: 600 13px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 5px 8px; border-radius: 7px;
+  background: var(--bg-2); border: 1px solid var(--line); border-bottom-width: 2px; white-space: nowrap;
+}
+
+/* скачать */
+.dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.dlcard { display: flex; flex-direction: column; gap: 10px; }
+.dlcard h3 { display: flex; align-items: center; gap: 10px; }
+.dlcard .btn { margin-top: auto; justify-content: center; }
+.dlcard p { flex: 1; }
+
+details {
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0 20px; margin-bottom: 10px;
+}
+summary { cursor: pointer; padding: 16px 0; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--accent); font-size: 22px; line-height: 1; transition: transform .2s; }
+details[open] summary::after { transform: rotate(45deg); }
+details p { margin: 0 0 18px; color: var(--muted); }
+
+footer { margin-top: 100px; border-top: 1px solid var(--line); padding: 30px 0 40px; color: var(--muted); font-size: 14px; }
+footer .wrap { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+footer a { color: var(--muted); }
+footer .r { margin-left: auto; }
+
+.reveal { opacity: 0; transform: translateY(16px); transition: opacity .6s ease, transform .6s ease; }
+.reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } html { scroll-behavior: auto; } }
+
+@media (max-width: 860px) {
+  nav a { display: none; }
+  .split { grid-template-columns: 1fr; }
+  .dl { grid-template-columns: 1fr; }
+  .hero { padding-top: 56px; }
+}
+</style>
+</head>
+<body>
+
+<header id="top">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="mark"></span>Ferrum</a>
+    <nav>
+      <a href="#features" data-i="navFeatures">Можливості</a>
+      <a href="#keys" data-i="navKeys">Клавіші</a>
+      <a href="#faq" data-i="navFaq">Питання</a>
+      <a href="#download" data-i="navDownload">Завантажити</a>
+      <div class="langs" role="group" aria-label="Language">
+        <button data-l="uk">UA</button><button data-l="ru">RU</button><button data-l="en">EN</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="wrap">
+      <span class="pill"><span data-i="newIn">Нове у версії</span> <b class="ver">0.4</b></span>
+      <h1><span data-i="h1a">Швидкий браузер</span><br><span class="g" data-i="h1b">без реклами</span></h1>
+      <p class="lead" data-i="lead">Ferrum написаний на Rust і показує сторінки рушієм Chromium. Реклама, трекери й вікна про cookie зникають самі, а сайти не помічають блокувальника.</p>
+      <div class="cta">
+        <a class="btn primary" id="dlWin" href="https://github.com/thelolsus/ferrum-browser/releases/latest">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.4 4.5v7H3zM11.3 4.4 21 3v8.5h-9.7zM3 12.4h7.4v7.1L3 18.5zM11.3 12.4H21V21l-9.7-1.4z"/></svg>
+          <span data-i="forWindows">Завантажити для Windows</span>
+        </a>
+        <a class="btn" id="dlApk" href="https://github.com/thelolsus/ferrum-browser/releases/latest">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.5l1.8-3.1a.4.4 0 0 0-.7-.4l-1.8 3.1A11 11 0 0 0 12 8a11 11 0 0 0-4.9 1.1L5.3 6a.4.4 0 0 0-.7.4l1.8 3.1A9.6 9.6 0 0 0 1.5 17h21a9.6 9.6 0 0 0-4.9-7.5zM7 14.4a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm10 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
+          <span data-i="forAndroid">Android</span>
+        </a>
+      </div>
+      <p class="sub"><span data-i="free">Безкоштовно, без реєстрації.</span> <span class="vline"></span></p>
+      <div class="shot reveal"><img src="shot-start.png" width="1600" height="1026" alt="Ferrum" data-i-alt="altStart"></div>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2 class="h2 reveal" data-i="featTitle">Усе потрібне вже всередині</h2>
+      <p class="h2-sub reveal" data-i="featSub">Без розширень і налаштувань: відкрили й користуєтесь.</p>
+      <div class="grid">
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <h3 data-i="f1t">Блокувальник реклами</h3><p data-i="f1d">Ріже рекламу й трекери ще до завантаження. Сторінки відкриваються швидше й з'їдають менше трафіку.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z"/></svg></div>
+          <h3 data-i="f2t">YouTube без реклами</h3><p data-i="f2d">Рекламу у відео пропущено миттєво: ви її навіть не побачите й не почуєте.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></div>
+          <h3 data-i="f3t">Сайти не бачать блокувальника</h3><p data-i="f3d">Жодних «вимкніть блокувальник реклами, щоб продовжити»: такі вікна прибираються самі.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9 4 4 0 0 1-5-5 4 4 0 0 1-4-4z"/><circle cx="8.5" cy="11.5" r="1"/><circle cx="12" cy="16" r="1"/><circle cx="15.5" cy="13" r="1"/></svg></div>
+          <h3 data-i="f4t">Без вікон про cookie</h3><p data-i="f4d">«Ми використовуємо cookie» відхиляється автоматично, а сторонні cookie заблоковано.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></div>
+          <h3 data-i="f5t">Пошук Google з підказками</h3><p data-i="f5d">Пишіть прямо в адресний рядок: Ferrum підкаже варіанти, закладки й сайти з історії.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></div>
+          <h3 data-i="f6t">Легкий і ощадливий</h3><p data-i="f6d">Фонові вкладки засинають, давно забуті вивантажуються з пам'яті. Ядро на Rust.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c1 0 1.5-.8 1.5-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a6 6 0 0 0 6-6C22 6 17.5 2 12 2z"/></svg></div>
+          <h3 data-i="f7t">Під себе</h3><p data-i="f7d">Темна чи світла тема, колір акценту, фон стартової сторінки або своє фото, вкладки зверху чи збоку.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 19h16"/></svg></div>
+          <h3 data-i="f8t">Зручні завантаження</h3><p data-i="f8d">Прогрес у відсотках, швидкість, пауза й продовження, пошук по історії завантажень.</p></div>
+        <div class="card reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></div>
+          <h3 data-i="f9t">Оновлюється сам</h3><p data-i="f9d">Нова версія завантажується у фоні й ставиться, коли ви закриваєте браузер.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap split">
+      <div class="reveal">
+        <h2 class="h2" data-i="winTitle">Почніть писати — Ferrum підкаже</h2>
+        <p class="h2-sub" data-i="winSub">Під адресним рядком одразу з'являються варіанти Google, закладки й сайти з історії.</p>
+        <ul class="list">
+          <li data-i="w1"><span><b>Підказки Google</b>: набране звичайним шрифтом, дописане жирним, вибір стрілками ↑ ↓.</span></li>
+          <li data-i="w2"><span><b>Кнопка-щит</b> біля адреси: вимкнути блокувальник для сайту в один клік.</span></li>
+          <li data-i="w3"><span><b>Вікно без рамки</b>: вкладки в самому верху, F11 — на весь екран.</span></li>
+          <li data-i="w4"><span><b>Українська</b>, англійська або російська мова інтерфейсу.</span></li>
+        </ul>
+      </div>
+      <div class="shot reveal"><img src="shot-suggest.png" width="860" height="520" alt="" data-i-alt="altSuggest" loading="lazy"></div>
+    </div>
+  </section>
+
+  <section id="keys">
+    <div class="wrap">
+      <h2 class="h2 reveal" data-i="keysTitle">Гарячі клавіші</h2>
+      <p class="h2-sub reveal" data-i="keysSub">Ті самі, до яких ви звикли в Chrome.</p>
+      <div class="keys reveal">
+        <div class="key"><span data-i="kNew">Нова вкладка</span><kbd>Ctrl+T</kbd></div>
+        <div class="key"><span data-i="kClose">Закрити вкладку</span><kbd>Ctrl+W</kbd></div>
+        <div class="key"><span data-i="kAddr">Адресний рядок</span><kbd>Ctrl+L</kbd></div>
+        <div class="key"><span data-i="kNext">Наступна вкладка</span><kbd>Ctrl+Tab</kbd></div>
+        <div class="key"><span data-i="kBm">У закладки</span><kbd>Ctrl+D</kbd></div>
+        <div class="key"><span data-i="kBms">Закладки</span><kbd>Ctrl+B</kbd></div>
+        <div class="key"><span data-i="kHist">Історія</span><kbd>Ctrl+H</kbd></div>
+        <div class="key"><span data-i="kDl">Завантаження</span><kbd>Ctrl+J</kbd></div>
+        <div class="key"><span data-i="kReload">Оновити</span><kbd>F5</kbd></div>
+        <div class="key"><span data-i="kFull">На весь екран</span><kbd>F11</kbd></div>
+        <div class="key"><span data-i="kBack">Назад / вперед</span><kbd>Alt+← / →</kbd></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="wrap">
+      <h2 class="h2 reveal" data-i="dlTitle">Завантажити Ferrum</h2>
+      <p class="h2-sub reveal"><span data-i="dlSub">Остання версія:</span> <b class="ver">0.4</b></p>
+      <div class="dl">
+        <div class="card dlcard reveal">
+          <h3 data-i="dl1t">Windows — інсталятор</h3>
+          <p data-i="dl1d">Windows 10 і 11. Права адміністратора не потрібні, оновлюється сам.</p>
+          <a class="btn primary" id="dlWin2" href="https://github.com/thelolsus/ferrum-browser/releases/latest"><span data-i="dlSetup">Завантажити .exe</span> <small class="sz"></small></a>
+        </div>
+        <div class="card dlcard reveal">
+          <h3 data-i="dl2t">Windows — портативна</h3>
+          <p data-i="dl2d">Без встановлення: розпакуйте всю папку й запустіть Ferrum.exe.</p>
+          <a class="btn" id="dlZip" href="https://github.com/thelolsus/ferrum-browser/releases/latest"><span data-i="dlZip">Завантажити .zip</span> <small class="sz"></small></a>
+        </div>
+        <div class="card dlcard reveal">
+          <h3 data-i="dl3t">Android</h3>
+          <p data-i="dl3d">Android 7 і новіше. Відкрийте .apk на телефоні й дозвольте встановлення.</p>
+          <a class="btn" id="dlApk2" href="https://github.com/thelolsus/ferrum-browser/releases/latest"><span data-i="dlApk">Завантажити .apk</span> <small class="sz"></small></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <h2 class="h2 reveal" data-i="faqTitle">Питання</h2>
+      <div class="reveal" style="margin-top:30px">
+        <details><summary data-i="q1">Windows пише «Windows захистив ваш ПК». Що робити?</summary>
+          <p data-i="a1">Ferrum не підписаний платним сертифікатом, тому SmartScreen його не знає. Натисніть «Докладніше» → «Виконати однаково».</p></details>
+        <details><summary data-i="q2">На чому працює Ferrum?</summary>
+          <p data-i="a2">Інтерфейс і логіка написані на Rust (Tauri 2), а сторінки показує Chromium: Microsoft Edge WebView2 на Windows і Android System WebView на телефоні. Тому YouTube, акаунти й відео працюють як у Chrome.</p></details>
+        <details><summary data-i="q3">Що, якщо немає WebView2?</summary>
+          <p data-i="a3">У Windows 10 і 11 він зазвичай уже є. Якщо ні, інсталятор або сам Ferrum запропонує встановити його з сайту Microsoft.</p></details>
+        <details><summary data-i="q4">Чи збирає Ferrum мої дані?</summary>
+          <p data-i="a4">Ні. Історія, закладки й налаштування зберігаються тільки на вашому пристрої. Підказки пошуку надсилають набраний текст Google; їх можна вимкнути в налаштуваннях.</p></details>
+        <details><summary data-i="q5">Як вимкнути блокувальник на одному сайті?</summary>
+          <p data-i="a5">Натисніть кнопку-щит праворуч від адреси й вимкніть потрібний перемикач.</p></details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="mark" style="width:22px;height:22px;border-radius:7px"></span>
+    <span>Ferrum <span class="ver"></span></span>
+    <a href="https://github.com/thelolsus/ferrum-browser/releases" data-i="allReleases">Усі версії</a>
+    <span class="r">© 2026 Ferrum</span>
+  </div>
+</footer>
+
+<script>
+const REPO = 'thelolsus/ferrum-browser';
+const T = {
+  uk: {
+    title: 'Ferrum — швидкий браузер без реклами',
+    navFeatures: 'Можливості', navKeys: 'Клавіші', navFaq: 'Питання', navDownload: 'Завантажити',
+    newIn: 'Остання версія', h1a: 'Швидкий браузер', h1b: 'без реклами',
+    lead: 'Ferrum написаний на Rust і показує сторінки рушієм Chromium. Реклама, трекери й вікна про cookie зникають самі, а сайти не помічають блокувальника.',
+    forWindows: 'Завантажити для Windows', forAndroid: 'Android', free: 'Безкоштовно, без реєстрації.',
+    altStart: 'Стартова сторінка Ferrum', altSuggest: 'Підказки пошуку в адресному рядку',
+    featTitle: 'Усе потрібне вже всередині', featSub: 'Без розширень і налаштувань: відкрили й користуєтесь.',
+    f1t: 'Блокувальник реклами', f1d: "Ріже рекламу й трекери ще до завантаження. Сторінки відкриваються швидше й з'їдають менше трафіку.",
+    f2t: 'YouTube без реклами', f2d: 'Рекламу у відео пропущено миттєво: ви її навіть не побачите й не почуєте.',
+    f3t: 'Сайти не бачать блокувальника', f3d: 'Жодних «вимкніть блокувальник реклами, щоб продовжити»: такі вікна прибираються самі.',
+    f4t: 'Без вікон про cookie', f4d: '«Ми використовуємо cookie» відхиляється автоматично, а сторонні cookie заблоковано.',
+    f5t: 'Пошук Google з підказками', f5d: 'Пишіть прямо в адресний рядок: Ferrum підкаже варіанти, закладки й сайти з історії.',
+    f6t: 'Легкий і ощадливий', f6d: "Фонові вкладки засинають, давно забуті вивантажуються з пам'яті. Ядро на Rust.",
+    f7t: 'Під себе', f7d: 'Темна чи світла тема, колір акценту, фон стартової сторінки або своє фото, вкладки зверху чи збоку.',
+    f8t: 'Зручні завантаження', f8d: 'Прогрес у відсотках, швидкість, пауза й продовження, пошук по історії завантажень.',
+    f9t: 'Оновлюється сам', f9d: 'Нова версія завантажується у фоні й ставиться, коли ви закриваєте браузер.',
+    winTitle: 'Почніть писати — Ferrum підкаже', winSub: 'Під адресним рядком одразу з\'являються варіанти Google, закладки й сайти з історії.',
+    w1: '<b>Підказки Google</b>: набране звичайним шрифтом, дописане жирним, вибір стрілками ↑ ↓.',
+    w2: '<b>Кнопка-щит</b> біля адреси: вимкнути блокувальник для сайту в один клік.',
+    w3: '<b>Вікно без рамки</b>: вкладки в самому верху, F11 — на весь екран.',
+    w4: '<b>Українська</b>, англійська або російська мова інтерфейсу.',
+    keysTitle: 'Гарячі клавіші', keysSub: 'Ті самі, до яких ви звикли в Chrome.',
+    kNew: 'Нова вкладка', kClose: 'Закрити вкладку', kAddr: 'Адресний рядок', kNext: 'Наступна вкладка',
+    kBm: 'У закладки', kBms: 'Закладки', kHist: 'Історія', kDl: 'Завантаження', kReload: 'Оновити',
+    kFull: 'На весь екран', kBack: 'Назад / вперед',
+    dlTitle: 'Завантажити Ferrum', dlSub: 'Остання версія:',
+    dl1t: 'Windows — інсталятор', dl1d: 'Windows 10 і 11. Права адміністратора не потрібні, оновлюється сам.', dlSetup: 'Завантажити .exe',
+    dl2t: 'Windows — портативна', dl2d: 'Без встановлення: розпакуйте всю папку й запустіть Ferrum.exe.', dlZip: 'Завантажити .zip',
+    dl3t: 'Android', dl3d: 'Android 7 і новіше. Відкрийте .apk на телефоні й дозвольте встановлення.', dlApk: 'Завантажити .apk',
+    faqTitle: 'Питання',
+    q1: 'Windows пише «Windows захистив ваш ПК». Що робити?', a1: 'Ferrum не підписаний платним сертифікатом, тому SmartScreen його не знає. Натисніть «Докладніше» → «Виконати однаково».',
+    q2: 'На чому працює Ferrum?', a2: 'Інтерфейс і логіка написані на Rust (Tauri 2), а сторінки показує Chromium: Microsoft Edge WebView2 на Windows і Android System WebView на телефоні. Тому YouTube, акаунти й відео працюють як у Chrome.',
+    q3: 'Що, якщо немає WebView2?', a3: 'У Windows 10 і 11 він зазвичай уже є. Якщо ні, інсталятор або сам Ferrum запропонує встановити його з сайту Microsoft.',
+    q4: 'Чи збирає Ferrum мої дані?', a4: 'Ні. Історія, закладки й налаштування зберігаються тільки на вашому пристрої. Підказки пошуку надсилають набраний текст Google; їх можна вимкнути в налаштуваннях.',
+    q5: 'Як вимкнути блокувальник на одному сайті?', a5: 'Натисніть кнопку-щит праворуч від адреси й вимкніть потрібний перемикач.',
+    allReleases: 'Усі версії', released: 'вийшов', notes: 'Що нового',
+  },
+  ru: {
+    title: 'Ferrum — быстрый браузер без рекламы',
+    navFeatures: 'Возможности', navKeys: 'Клавиши', navFaq: 'Вопросы', navDownload: 'Скачать',
+    newIn: 'Последняя версия', h1a: 'Быстрый браузер', h1b: 'без рекламы',
+    lead: 'Ferrum написан на Rust и показывает страницы движком Chromium. Реклама, трекеры и окна про cookie исчезают сами, а сайты не замечают блокировщика.',
+    forWindows: 'Скачать для Windows', forAndroid: 'Android', free: 'Бесплатно, без регистрации.',
+    altStart: 'Стартовая страница Ferrum', altSuggest: 'Подсказки поиска в адресной строке',
+    featTitle: 'Всё нужное уже внутри', featSub: 'Без расширений и настроек: открыли и пользуетесь.',
+    f1t: 'Блокировщик рекламы', f1d: 'Режет рекламу и трекеры ещё до загрузки. Страницы открываются быстрее и тратят меньше трафика.',
+    f2t: 'YouTube без рекламы', f2d: 'Реклама в видео пропускается мгновенно: вы её даже не увидите и не услышите.',
+    f3t: 'Сайты не видят блокировщика', f3d: 'Никаких «отключите блокировщик рекламы, чтобы продолжить»: такие окна убираются сами.',
+    f4t: 'Без окон про cookie', f4d: '«Мы используем cookie» отклоняется автоматически, а сторонние cookie заблокированы.',
+    f5t: 'Поиск Google с подсказками', f5d: 'Пишите прямо в адресную строку: Ferrum подскажет варианты, закладки и сайты из истории.',
+    f6t: 'Лёгкий и экономный', f6d: 'Фоновые вкладки засыпают, давно забытые выгружаются из памяти. Ядро на Rust.',
+    f7t: 'Под себя', f7d: 'Тёмная или светлая тема, цвет акцента, фон стартовой страницы или своё фото, вкладки сверху или сбоку.',
+    f8t: 'Удобные загрузки', f8d: 'Прогресс в процентах, скорость, пауза и продолжение, поиск по истории загрузок.',
+    f9t: 'Обновляется сам', f9d: 'Новая версия скачивается в фоне и ставится, когда вы закрываете браузер.',
+    winTitle: 'Начните писать — Ferrum подскажет', winSub: 'Под адресной строкой сразу появляются варианты Google, закладки и сайты из истории.',
+    w1: '<b>Подсказки Google</b>: набранное обычным шрифтом, дописанное жирным, выбор стрелками ↑ ↓.',
+    w2: '<b>Кнопка-щит</b> у адреса: выключить блокировщик для сайта в один клик.',
+    w3: '<b>Окно без рамки</b>: вкладки в самом верху, F11 — на весь экран.',
+    w4: '<b>Украинский</b>, английский или русский язык интерфейса.',
+    keysTitle: 'Горячие клавиши', keysSub: 'Те же, к которым вы привыкли в Chrome.',
+    kNew: 'Новая вкладка', kClose: 'Закрыть вкладку', kAddr: 'Адресная строка', kNext: 'Следующая вкладка',
+    kBm: 'В закладки', kBms: 'Закладки', kHist: 'История', kDl: 'Загрузки', kReload: 'Обновить',
+    kFull: 'На весь экран', kBack: 'Назад / вперёд',
+    dlTitle: 'Скачать Ferrum', dlSub: 'Последняя версия:',
+    dl1t: 'Windows — установщик', dl1d: 'Windows 10 и 11. Права администратора не нужны, обновляется сам.', dlSetup: 'Скачать .exe',
+    dl2t: 'Windows — портативная', dl2d: 'Без установки: распакуйте всю папку и запустите Ferrum.exe.', dlZip: 'Скачать .zip',
+    dl3t: 'Android', dl3d: 'Android 7 и новее. Откройте .apk на телефоне и разрешите установку.', dlApk: 'Скачать .apk',
+    faqTitle: 'Вопросы',
+    q1: 'Windows пишет «Система Windows защитила ваш компьютер». Что делать?', a1: 'Ferrum не подписан платным сертификатом, поэтому SmartScreen его не знает. Нажмите «Подробнее» → «Выполнить в любом случае».',
+    q2: 'На чём работает Ferrum?', a2: 'Интерфейс и логика написаны на Rust (Tauri 2), а страницы показывает Chromium: Microsoft Edge WebView2 на Windows и Android System WebView на телефоне. Поэтому YouTube, аккаунты и видео работают как в Chrome.',
+    q3: 'А если нет WebView2?', a3: 'В Windows 10 и 11 он обычно уже есть. Если нет, установщик или сам Ferrum предложит установить его с сайта Microsoft.',
+    q4: 'Собирает ли Ferrum мои данные?', a4: 'Нет. История, закладки и настройки хранятся только на вашем устройстве. Подсказки поиска отправляют набранный текст в Google; их можно выключить в настройках.',
+    q5: 'Как выключить блокировщик на одном сайте?', a5: 'Нажмите кнопку-щит справа от адреса и выключите нужный переключатель.',
+    allReleases: 'Все версии', released: 'вышел', notes: 'Что нового',
+  },
+  en: {
+    title: 'Ferrum — a fast browser without ads',
+    navFeatures: 'Features', navKeys: 'Shortcuts', navFaq: 'FAQ', navDownload: 'Download',
+    newIn: 'Latest version', h1a: 'A fast browser', h1b: 'without ads',
+    lead: 'Ferrum is written in Rust and renders pages with Chromium. Ads, trackers and cookie pop-ups disappear on their own, and sites don’t notice the blocker.',
+    forWindows: 'Download for Windows', forAndroid: 'Android', free: 'Free, no sign-up.',
+    altStart: 'Ferrum start page', altSuggest: 'Search suggestions in the address bar',
+    featTitle: 'Everything you need, built in', featSub: 'No extensions, no setup: open it and browse.',
+    f1t: 'Ad blocker', f1d: 'Blocks ads and trackers before they load. Pages open faster and use less data.',
+    f2t: 'YouTube without ads', f2d: 'Video ads are skipped instantly: you won’t see or hear them.',
+    f3t: 'Sites can’t see the blocker', f3d: 'No more “disable your ad blocker to continue”: those pop-ups are removed automatically.',
+    f4t: 'No cookie pop-ups', f4d: '“We use cookies” banners are declined for you, and third-party cookies are blocked.',
+    f5t: 'Google search with suggestions', f5d: 'Type right in the address bar: Ferrum suggests queries, bookmarks and sites from your history.',
+    f6t: 'Light on resources', f6d: 'Background tabs go to sleep and long-forgotten ones are unloaded from memory. Rust core.',
+    f7t: 'Make it yours', f7d: 'Dark or light theme, accent color, start page background or your own photo, tabs on top or on the side.',
+    f8t: 'Handy downloads', f8d: 'Progress in percent, speed, pause and resume, search through your download history.',
+    f9t: 'Updates itself', f9d: 'New versions download in the background and install when you close the browser.',
+    winTitle: 'Start typing, Ferrum suggests', winSub: 'Google suggestions, bookmarks and sites from your history appear right under the address bar.',
+    w1: '<b>Google suggestions</b>: what you typed in regular text, the rest in bold, pick with ↑ ↓.',
+    w2: '<b>Shield button</b> next to the address: turn the blocker off for a site in one click.',
+    w3: '<b>Frameless window</b>: tabs at the very top, F11 for full screen.',
+    w4: 'Interface in <b>Ukrainian</b>, English or Russian.',
+    keysTitle: 'Keyboard shortcuts', keysSub: 'The same ones you know from Chrome.',
+    kNew: 'New tab', kClose: 'Close tab', kAddr: 'Address bar', kNext: 'Next tab',
+    kBm: 'Bookmark page', kBms: 'Bookmarks', kHist: 'History', kDl: 'Downloads', kReload: 'Reload',
+    kFull: 'Full screen', kBack: 'Back / forward',
+    dlTitle: 'Download Ferrum', dlSub: 'Latest version:',
+    dl1t: 'Windows — installer', dl1d: 'Windows 10 and 11. No admin rights needed, updates itself.', dlSetup: 'Download .exe',
+    dl2t: 'Windows — portable', dl2d: 'No install: unzip the whole folder and run Ferrum.exe.', dlZip: 'Download .zip',
+    dl3t: 'Android', dl3d: 'Android 7 or newer. Open the .apk on your phone and allow the install.', dlApk: 'Download .apk',
+    faqTitle: 'FAQ',
+    q1: 'Windows says “Windows protected your PC”. What do I do?', a1: 'Ferrum isn’t signed with a paid certificate, so SmartScreen doesn’t recognize it. Click “More info” → “Run anyway”.',
+    q2: 'What is Ferrum built on?', a2: 'The interface and logic are written in Rust (Tauri 2), and pages are rendered by Chromium: Microsoft Edge WebView2 on Windows and Android System WebView on phones. So YouTube, accounts and video work just like in Chrome.',
+    q3: 'What if I don’t have WebView2?', a3: 'Windows 10 and 11 usually already have it. If not, the installer or Ferrum itself will offer to install it from Microsoft.',
+    q4: 'Does Ferrum collect my data?', a4: 'No. History, bookmarks and settings stay on your device. Search suggestions send what you type to Google; you can turn them off in Settings.',
+    q5: 'How do I turn the blocker off for one site?', a5: 'Click the shield button to the right of the address and switch off what you need.',
+    allReleases: 'All versions', released: 'released', notes: 'What’s new',
+  },
+};
+
+function pickLang() {
+  const saved = localStorage.getItem('lang');
+  if (T[saved]) return saved;
+  for (const l of navigator.languages || [navigator.language]) {
+    const k = (l || '').slice(0, 2).toLowerCase();
+    if (T[k]) return k;
+  }
+  return 'uk';
+}
+let LANG = pickLang();
+function setLang(l) {
+  LANG = l;
+  localStorage.setItem('lang', l);
+  const d = T[l];
+  document.documentElement.lang = l;
+  document.title = d.title;
+  document.querySelectorAll('[data-i]').forEach((e) => {
+    const v = d[e.dataset.i];
+    if (v == null) return;
+    if (e.tagName === 'LI') e.querySelector('span').innerHTML = v;
+    else e.textContent = v;
+  });
+  document.querySelectorAll('[data-i-alt]').forEach((e) => { e.alt = d[e.dataset.iAlt] || ''; });
+  document.querySelectorAll('.langs button').forEach((b) => b.classList.toggle('on', b.dataset.l === l));
+  renderRelease();
+}
+document.querySelectorAll('.langs button').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.l)));
+
+// Ссылки на файлы последнего релиза: имена содержат номер версии.
+let REL = null;
+const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+function renderRelease() {
+  if (!REL) return;
+  const v = REL.tag_name.replace(/^v/, '');
+  document.querySelectorAll('.ver').forEach((e) => { e.textContent = v; });
+  const find = (re) => (REL.assets || []).find((a) => re.test(a.name));
+  const set = (ids, a) => ids.forEach((id) => {
+    const e = document.getElementById(id);
+    if (!e || !a) return;
+    e.href = a.browser_download_url;
+    const sz = e.querySelector('.sz');
+    if (sz) sz.textContent = mb(a.size);
+  });
+  set(['dlWin', 'dlWin2'], find(/-setup\.exe$/));
+  set(['dlZip'], find(/-portable\.zip$/));
+  set(['dlApk', 'dlApk2'], find(/\.apk$/));
+  const date = new Date(REL.published_at).toLocaleDateString(LANG === 'uk' ? 'uk-UA' : LANG === 'ru' ? 'ru-RU' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  document.querySelector('.vline').innerHTML = '';
+  const s = document.querySelector('.vline');
+  s.append('Ferrum ' + v + ' ' + T[LANG].released + ' ' + date + ' · ');
+  const a = document.createElement('a');
+  a.href = REL.html_url; a.textContent = T[LANG].notes;
+  s.append(a);
+}
+fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((r) => { if (r && r.tag_name) { REL = r; renderRelease(); } })
+  .catch(() => {});
+
+// Android-гостю — сначала APK.
+if (/Android/i.test(navigator.userAgent)) {
+  const a = document.getElementById('dlApk'), w = document.getElementById('dlWin');
+  a.classList.add('primary'); w.classList.remove('primary');
+  a.parentNode.insertBefore(a, w);
+}
+
+const header = document.querySelector('header');
+addEventListener('scroll', () => header.classList.toggle('scrolled', scrollY > 8), { passive: true });
+const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
+document.querySelectorAll('.reveal').forEach((e) => io.observe(e));
+
+setLang(LANG);
+</script>
+</body>
+</html>
