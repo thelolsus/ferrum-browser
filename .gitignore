@@ -1,0 +1,4 @@
+# Готовые сборки и то, что генерирует Tauri
+dist/
+src-tauri/target/
+src-tauri/gen/

@@ -10,6 +10,8 @@
 
 Остання версія: **[Releases → latest](https://github.com/thelolsus/ferrum-browser/releases/latest)**
 
+Вихідний код — у цьому репозиторії; як зібрати — [DEVELOPMENT.md](DEVELOPMENT.md) (російською).
+
 | Файл | Для чого |
 |---|---|
 | `Ferrum-0.6.0-setup.exe` | Windows 10/11 — інсталятор (без прав адміністратора) |

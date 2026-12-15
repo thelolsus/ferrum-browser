@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Ferrum</title>
+  <link rel="stylesheet" href="style.css">
+  <script>document.documentElement.classList.add(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')</script>
+</head>
+<body>
+  <header id="chrome">
+    <div id="tabstrip">
+      <span id="brandlogo" class="mark small desktop-only"></span>
+      <div id="tabs" role="tablist"></div>
+      <button id="newtab" class="icon"></button>
+      <div id="sidegrip" class="desktop-only"></div>
+    </div>
+    <div id="toolbar">
+      <button id="back" class="icon desktop-only"></button>
+      <button id="forward" class="icon desktop-only"></button>
+      <button id="reload" class="icon desktop-only"></button>
+      <button id="home" class="icon"></button>
+      <form id="addr" autocomplete="off">
+        <span id="sitebadge" class="badge"></span>
+        <button id="torbadge" type="button" hidden></button>
+        <input id="url" type="text" inputmode="url" spellcheck="false" autocapitalize="off"
+               enterkeyhint="go">
+        <button id="extinstall" type="button" class="pill" hidden></button>
+        <button id="pipbtn" type="button" class="icon small" hidden></button>
+        <button id="shieldbtn" type="button" class="icon small"></button>
+        <button id="star" type="button" class="icon small"></button>
+      </form>
+      <button id="extbtn" class="icon desktop-only" hidden></button>
+      <button id="dlbtn" class="icon" hidden></button>
+      <button id="tabcount" class="mobile-only"><span>1</span></button>
+      <button id="updatebtn" class="pill" hidden></button>
+      <button id="menubtn" class="icon"></button>
+    </div>
+    <div id="progress"><div></div></div>
+  </header>
+  <div id="winctl" class="desktop-only">
+    <button data-a="minimize"></button>
+    <button data-a="maximize"></button>
+    <button data-a="close" class="close"></button>
+  </div>
+
+  <main id="start" hidden>
+    <div id="xmas" hidden aria-hidden="true"></div>
+    <div class="hero">
+      <div id="clock"></div>
+      <div id="greet"></div>
+    </div>
+    <form id="startsearch" autocomplete="off">
+      <input id="startinput" type="text" spellcheck="false" autocapitalize="off" enterkeyhint="search"
+            >
+    </form>
+    <div id="torinfo" hidden></div>
+    <div id="dial"></div>
+    <div class="brand"><span class="mark small"></span><span>Ferrum</span></div>
+  </main>
+
+  <main id="blank" hidden></main>
+
+  <section id="panel" hidden></section>
+  <div id="toast" role="status"></div>
+
+  <script src="i18n.js"></script>
+  <script src="xmas.js"></script>
+  <script src="live.js"></script>
+  <script src="extras.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

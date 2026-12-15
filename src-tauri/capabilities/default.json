@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Только интерфейс браузера (ui на Windows, main на Android). Сайты во вкладках доступа к командам не имеют.",
+  "windows": [],
+  "webviews": ["ui", "main"],
+  "permissions": ["core:default"]
+}
