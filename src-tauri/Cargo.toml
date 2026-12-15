@@ -3,6 +3,8 @@ name = "ferrum"
 version = "0.1.0"
 description = "Ferrum — браузер на Rust для Windows и Android"
 edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/thelolsus/ferrum-browser"
 
 [lib]
 name = "ferrum_lib"
