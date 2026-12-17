@@ -362,8 +362,12 @@ pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
             let Some(t) = b.tab_mut(id) else { return None };
             match ev {
                 TabEvent::Started(url) => {
+                    // Новая загрузка начинается с начала полоски, а не с прошлых 100%
+                    // (на Android прогресс может прийти раньше этого события — тогда его не трогаем).
+                    if !t.loading {
+                        t.progress = 5;
+                    }
                     t.loading = true;
-                    t.progress = t.progress.max(5);
                     if !url.is_empty() && url != "about:blank" {
                         // Ушли на другой сайт — кнопка звука снова только по звуку.
                         let host = |u: &str| url::Url::parse(u).ok().and_then(|u| u.host_str().map(str::to_string));
@@ -408,9 +412,9 @@ pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
                         return None;
                     }
                     t.progress = p;
-                    if p < 100 {
-                        t.loading = true;
-                    }
+                    // Android присылает прогресс и для догрузок без перехода (YouTube, ленты), а «страница
+                    // загружена» — нет. 100% и есть конец загрузки, иначе вкладка «грузится» вечно.
+                    t.loading = p < 100;
                 }
                 TabEvent::History { back, forward } => {
                     if t.can_back == back && t.can_forward == forward {
