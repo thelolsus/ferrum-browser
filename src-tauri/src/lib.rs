@@ -465,6 +465,7 @@ async fn switch_profile(app: AppHandle, id: String) -> Res {
     });
     sync_view(&app)?;
     emit_now(&app);
+    account::refresh(&app, false);
     Ok(())
 }
 
@@ -672,6 +673,7 @@ async fn init(app: AppHandle, top: f64, bottom: f64) -> Res<Snapshot> {
     });
     engine::layout(&app, top, bottom)?;
     sync_view(&app)?;
+    account::refresh(&app, false);
     Ok(with(&app, |b| b.snapshot()))
 }
 
@@ -900,7 +902,8 @@ async fn remove_pin(app: AppHandle, url: String) -> Res {
 
 #[tauri::command]
 async fn set_settings(app: AppHandle, settings: Settings) -> Res {
-    if !settings.show_account && with(&app, |b| b.settings.show_account) {
+    let (was, on) = (with(&app, |b| b.settings.show_account), settings.show_account);
+    if was && !on {
         account::forget_all(&app);
     }
     let changed = with(&app, |b| {
@@ -909,6 +912,9 @@ async fn set_settings(app: AppHandle, settings: Settings) -> Res {
         b.set_settings(settings);
         changed
     });
+    if on && !was {
+        account::refresh(&app, true);
+    }
     if changed {
         // Фильтры и правила cookie задаются при создании вкладки — пересоздаём открытые.
         engine::configure(&app)?;
@@ -1210,9 +1216,9 @@ pub fn run() {
             edit_profile,
             delete_profile,
             account::get_account,
-            account::save_account,
             wallpaper::wallpaper_chunk,
             wallpaper::wallpaper_done,
+            wallpaper::desktop_wallpaper,
             import_bookmarks,
             #[cfg(windows)]
             import::import_sources,

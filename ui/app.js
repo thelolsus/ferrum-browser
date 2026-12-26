@@ -453,6 +453,16 @@ const BACKGROUNDS = {
 };
 const ACCENTS = ['#ff7a3d', '#3d8bff', '#22b573', '#9b5cff', '#ff4d8d', '#e5484d', '#14b8a6', '#f5b400'];
 let BGIMG = '';
+// Фон «как на рабочем столе»: метка нынешних обоев Windows (пусто — картинки нет).
+let DESK = '';
+const deskUrl = () => `http://wall.localhost/desktop?v=${DESK}`;
+async function checkDesk() {
+  if (isAndroid) return;
+  const v = (await invoke('desktop_wallpaper').catch(() => null)) || '';
+  if (v === DESK) return;
+  DESK = v;
+  if (S.settings && S.settings.background === 'desktop') applyLook(true);
+}
 let lookKey = '';
 
 const sideTabs = () => !isAndroid && (document.body.classList.contains('tabs-left') || document.body.classList.contains('tabs-right'));
@@ -468,7 +478,7 @@ function mixHex(hex, to, k) {
 
 function applyLook(force) {
   const s = S.settings || {};
-  const key = JSON.stringify([s.theme, s.accent, s.background, s.tabsPosition, s.showLogo, s.sideWidth, s.sideCompact, BGIMG.length, s.wallpaperVer, s.gifts]);
+  const key = JSON.stringify([s.theme, s.accent, s.background, s.tabsPosition, s.showLogo, s.sideWidth, s.sideCompact, BGIMG.length, DESK, s.wallpaperVer, s.gifts]);
   if (key === lookKey && !force) return;
   lookKey = key;
   const root = document.documentElement;
@@ -484,9 +494,10 @@ function applyLook(force) {
     for (const p of ['--accent', '--accent-2', '--accent-soft']) root.style.removeProperty(p);
   }
   const live = liveOn();
-  const bg = BACKGROUNDS[s.background] || (s.background === 'image' && BGIMG) ? s.background : 'glow';
+  const bg = BACKGROUNDS[s.background] || (s.background === 'image' && BGIMG) || (s.background === 'desktop' && DESK) ? s.background : 'glow';
   const start = $('#start');
-  start.style.background = bg === 'image' ? `#000 url("${BGIMG}") center / cover no-repeat` : BACKGROUNDS[bg];
+  const pic = bg === 'image' ? BGIMG : bg === 'desktop' ? deskUrl() : '';
+  start.style.background = pic ? `#000 url("${pic}") center / cover no-repeat` : BACKGROUNDS[bg];
   start.classList.toggle('colored', live || !['glow', 'plain'].includes(bg));
   if (!isAndroid) {
     document.body.classList.toggle('tabs-left', s.tabsPosition === 'left');
@@ -940,6 +951,14 @@ function settingsPanel(box) {
       el('span', { class: 'prev', style: 'background:' + BACKGROUNDS[k] }), el('span', {}, t(bgNames[k])))),
     el('button', { class: 'bgthumb' + (curBg === 'image' ? ' on' : ''), onclick: () => pickBackgroundImage(() => { s.background = 'image'; relook(); renderPanel(); }) },
       el('span', { class: 'prev img', style: BGIMG ? 'background:#000 url("' + BGIMG + '") center / cover' : '', html: BGIMG ? '' : icon('plus') }), el('span', {}, t('bgImage'))),
+    isAndroid ? null : el('button', { class: 'bgthumb' + (curBg === 'desktop' ? ' on' : ''), onclick: async () => {
+      await checkDesk();
+      if (!DESK) { toast(t('bgDesktopNone')); return; }
+      s.background = 'desktop';
+      relook();
+      renderPanel();
+    } },
+    el('span', { class: 'prev img', style: DESK ? `background:#000 url("${deskUrl()}") center / cover` : '', html: DESK ? '' : icon('image') }), el('span', {}, t('bgDesktop'))),
     liveThumb(curBg, () => { s.background = 'live'; relook(); renderPanel(); }));
   const seg = el('div', { class: 'seg' },
     [['left', 'tabsLeft'], ['top', 'tabsTop'], ['right', 'tabsRight']].map(([v, n]) =>
@@ -1534,6 +1553,9 @@ async function start() {
   const snap = await call('init', { top: measure().top, bottom: 0 });
   if (snap) S = snap;
   if (S.settings && S.settings.background === 'image') BGIMG = (await invoke('get_background').catch(() => '')) || '';
+  await checkDesk();
+  // Обои сменили, пока Ferrum был в стороне, — подхватываем, когда к нему вернулись.
+  window.addEventListener('focus', checkDesk);
   loadExt();
   await loadAccount();
   render();

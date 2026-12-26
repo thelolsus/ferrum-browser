@@ -24,21 +24,9 @@ let ACC = null; // { name, avatar }
 async function loadAccount() {
   ACC = await invoke('get_account').catch(() => null);
 }
-async function onAccount(fresh) {
-  if (!fresh) ACC = null;
-  else {
-    const here = () => fresh.profile === (S.profile || '');
-    let avatar = '';
-    if (fresh.src) {
-      avatar = await fetch(fresh.src, { referrerPolicy: 'no-referrer', credentials: 'omit' }).then((r) => (r.ok ? r.blob() : null))
-        .then((b) => (b && b.type.startsWith('image/') && b.size < 250000 ? readBase64(b).then((d) => `data:${b.type};base64,${d}`) : '')).catch(() => '');
-    }
-    // Картинка не скачалась — пока оставляем прежнюю того же человека.
-    if (!avatar && here() && ACC && ACC.name === fresh.name) avatar = ACC.avatar;
-    invoke('save_account', { profile: fresh.profile, name: fresh.name, avatar }).catch(() => {});
-    if (!here()) return; // пока качали картинку, открыли другой профиль
-    ACC = { name: fresh.name, avatar };
-  }
+function onAccount(e) {
+  if (!e || e.profile !== (S.profile || '')) return; // аккаунт другого профиля — покажется в его меню
+  ACC = e.account;
   tickClock();
   renderApps(true);
   renderProfile();

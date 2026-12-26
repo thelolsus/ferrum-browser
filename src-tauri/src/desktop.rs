@@ -485,6 +485,28 @@ mod webview2 {
         Ok(())
     }
 
+    /// Есть ли среди cookie Google те, что появляются только после входа.
+    pub unsafe fn google_login(controller: &ICoreWebView2Controller, tx: tokio::sync::oneshot::Sender<bool>) -> windows::core::Result<()> {
+        let jar = controller.CoreWebView2()?.cast::<ICoreWebView2_2>()?.CookieManager()?;
+        jar.GetCookies(
+            windows::core::w!("https://www.google.com/"),
+            &webview2_com::GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+                let mut found = false;
+                if let Some(l) = list {
+                    let mut n = 0;
+                    l.Count(&mut n)?;
+                    for i in 0..n {
+                        let mut name = PWSTR::null();
+                        l.GetValueAtIndex(i)?.Name(&mut name)?;
+                        found |= matches!(take_pwstr(name).as_str(), "SID" | "__Secure-1PSID" | "__Secure-3PSID");
+                    }
+                }
+                let _ = tx.send(found);
+                Ok(())
+            })),
+        )
+    }
+
     /// Окошко расширения: закрыть, когда щёлкнули мимо или оно само попросило (window.close).
     pub unsafe fn popup(controller: &ICoreWebView2Controller, app: &AppHandle) -> windows::core::Result<()> {
         // Закрываем не из самого события, а следом: движок ещё работает с этим представлением.
@@ -851,9 +873,56 @@ pub fn pip(app: &AppHandle, id: u32, tx: tokio::sync::oneshot::Sender<String>) -
     .map_err(err)
 }
 
+/// Открыть адрес в скрытом представлении профиля и дождаться, пока выражение JS даст не null
+/// (секунд двенадцать). `login` — только если в профиле уже есть вход в Google: иначе None,
+/// и в сеть ничего не уходит.
+pub async fn hidden_read(app: &AppHandle, profile: &str, url: &str, js: &'static str, login: bool) -> Option<String> {
+    let url: tauri::Url = url.parse().ok()?;
+    let window = main_window(app).ok()?;
+    let b = WebviewBuilder::new(helper_label(), WebviewUrl::External("about:blank".parse().unwrap())).focused(false);
+    let b = site_profile(with_profile(b, app), Some(profile.to_string()).filter(|p| !p.is_empty()));
+    let wv = window.add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).ok()?;
+    let _ = wv.hide();
+    let out = async {
+        if login && !signed_in(&wv).await {
+            return None;
+        }
+        // Спрятанному — обычный размер окна: в узком Google рисует другую шапку.
+        let _ = wv.set_size(LogicalSize::new(1200.0, 700.0));
+        wv.navigate(url).ok()?;
+        for _ in 0..15 {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            if let Some(json) = eval(&wv, js).await.filter(|j| j != "null" && !j.is_empty()) {
+                return Some(json);
+            }
+        }
+        None
+    }
+    .await;
+    let _ = wv.close();
+    out
+}
+
+/// Есть ли в хранилище профиля вход в Google. Смотрим только имена cookie, не значения.
+async fn signed_in(wv: &tauri::Webview) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let asked = wv.with_webview(move |pw| {
+        let _ = unsafe { webview2::google_login(&pw.controller(), tx) };
+    });
+    asked.is_ok() && matches!(tokio::time::timeout(Duration::from_secs(5), rx).await, Ok(Ok(true)))
+}
+
+fn helper_label() -> String {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    format!("helper-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
 /// Значение выражения JS на странице вкладки, в виде JSON.
 pub async fn read_page(app: &AppHandle, id: u32, js: &'static str) -> Option<String> {
-    let wv = app.get_webview(&label(id))?;
+    eval(&app.get_webview(&label(id))?, js).await
+}
+
+async fn eval(wv: &tauri::Webview, js: &'static str) -> Option<String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     wv.with_webview(move |pw| {
         let handler = webview2_com::ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
@@ -1019,13 +1088,11 @@ pub fn clear_data(app: &AppHandle) -> Res {
 /// Представление в профиле сайтов — через него управляют расширениями и очищают данные.
 /// Если обычных вкладок нет, создаёт скрытое; второе значение — его нужно закрыть после дела.
 pub fn profile_view(app: &AppHandle) -> Res<(tauri::Webview, bool)> {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let window = main_window(app)?;
     if let Some((_, wv)) = tab_webviews(&window).find(|(id, _)| !orphaned(*id) && crate::with(app, |b| b.is_current(*id) && !b.is_tor(*id))) {
         return Ok((wv, false));
     }
-    let name = format!("helper-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let b = WebviewBuilder::new(name, WebviewUrl::External("about:blank".parse().unwrap())).focused(false);
+    let b = WebviewBuilder::new(helper_label(), WebviewUrl::External("about:blank".parse().unwrap())).focused(false);
     let wv = window
         .add_child(site_profile(with_profile(b, app), current_profile(app)), LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
         .map_err(err)?;

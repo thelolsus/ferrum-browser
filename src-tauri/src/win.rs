@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Com::Urlmon::URLDownloadToFileW;
 use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 use windows_sys::Win32::UI::Shell::{ShellExecuteExW, ShellExecuteW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, SW_SHOWNORMAL,
+    MessageBoxW, SystemParametersInfoW, SPI_GETDESKWALLPAPER, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, SW_SHOWNORMAL,
 };
 
 /// Официальный загрузчик WebView2 от Microsoft (Evergreen Bootstrapper).
@@ -240,6 +240,20 @@ fn install_webview2() -> bool {
     }
     let _ = std::fs::remove_file(&path);
     true
+}
+
+/// Картинка рабочего стола. Windows хранит её готовую копию (TranscodedWallpaper) — берём её,
+/// если сам файл убрали или он в формате, который страница не покажет.
+pub fn desktop_wallpaper() -> Option<std::path::PathBuf> {
+    let mut buf = [0u16; 1024];
+    let ok = unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, buf.as_mut_ptr() as *mut _, 0) } != 0;
+    let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
+    if !ok || len == 0 {
+        return None; // вместо картинки — сплошной цвет
+    }
+    let set = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+    let copy = std::env::var_os("APPDATA").map(|d| std::path::Path::new(&d).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"));
+    std::iter::once(set).chain(copy).find(|p| crate::wallpaper::picture_type(p).is_some())
 }
 
 /// Язык Windows: uk | ru | en.

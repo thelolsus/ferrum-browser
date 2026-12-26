@@ -195,6 +195,22 @@ pub fn http_get(app: &AppHandle, url: &str) -> Option<String> {
         .map(|r| r.body)
 }
 
+/// Открыть адрес в невидимом WebView профиля и дождаться, пока выражение JS даст не null.
+/// `login` — только если в профиле уже есть вход в Google: иначе None, и в сеть ничего не уходит.
+pub async fn hidden_read(app: &AppHandle, profile: &str, url: &str, js: &'static str, login: bool) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Resp {
+        value: String,
+    }
+    let app = app.clone();
+    let args = json!({ "profile": profile, "url": url, "script": js, "login": login });
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Native>().0.run_mobile_plugin::<Resp>("hiddenRead", args).ok().map(|r| r.value).filter(|v| v != "null")
+    })
+    .await
+    .ok()?
+}
+
 /// Значение выражения JS на странице вкладки, в виде JSON.
 pub async fn read_page(app: &AppHandle, id: u32, js: &'static str) -> Option<String> {
     #[derive(Deserialize)]

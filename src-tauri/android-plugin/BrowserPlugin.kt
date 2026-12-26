@@ -101,6 +101,14 @@ class ReadArgs {
 }
 
 @InvokeArg
+class HiddenArgs {
+    var profile: String = ""
+    var url: String = ""
+    var script: String = ""
+    var login: Boolean = false
+}
+
+@InvokeArg
 class ProxyArgs {
     var port: Int = 0
 }
@@ -721,6 +729,45 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.reject(e.toString())
             }
         }.start()
+    }
+
+    /**
+     * Адрес в невидимом WebView профиля: ждём, пока выражение JS даст не null (секунд двенадцать).
+     * login — только если вход в Google в профиле уже есть (по имени cookie), иначе сразу null.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    @Command
+    fun hiddenRead(invoke: Invoke) {
+        val args = invoke.parseArgs(HiddenArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val names = (cookiesOf(args.profile).getCookie("https://www.google.com/") ?: "").split(";").map { it.trim().substringBefore("=") }
+                if (args.login && names.none { it == "SID" || it == "__Secure-1PSID" || it == "__Secure-3PSID" }) {
+                    invoke.resolve(JSObject().put("value", "null"))
+                    return@runOnUiThread
+                }
+                val wv = newWebView(args.profile)
+                wv.settings.javaScriptEnabled = true
+                wv.settings.domStorageEnabled = true
+                wv.settings.userAgentString = wv.settings.userAgentString.replace("; wv)", ")")
+                wv.webViewClient = WebViewClient() // переходы остаются здесь, а не уходят в другой браузер
+                wv.layout(0, 0, 1080, 1920)
+                wv.loadUrl(args.url)
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                var left = 15
+                fun poll() {
+                    wv.evaluateJavascript(args.script) { r ->
+                        if ((r != null && r != "null") || --left <= 0) {
+                            invoke.resolve(JSObject().put("value", r ?: "null"))
+                            wv.destroy()
+                        } else main.postDelayed({ poll() }, 800)
+                    }
+                }
+                main.postDelayed({ poll() }, 800)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
     }
 
     @Command

@@ -113,7 +113,7 @@ pub struct Settings {
     pub theme: String,
     /// Цвет акцента #rrggbb; пусто — фирменный оранжевый.
     pub accent: String,
-    /// Фон стартовой страницы: glow | plain | sunset | ocean | forest | night | aurora | image | live.
+    /// Фон стартовой страницы: glow | plain | sunset | ocean | forest | night | aurora | image | desktop | live.
     pub background: String,
     /// Где вкладки (Windows): top | left | right.
     pub tabs_position: String,
