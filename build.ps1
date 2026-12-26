@@ -23,6 +23,9 @@ New-Item -ItemType Directory -Force $build, $dist | Out-Null
 robocopy $src $build /E /XD dist gen target .git /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Не удалось скопировать исходники в $build" }
 Set-Location "$build\src-tauri"
+# Интерфейс вшивается в программу при компиляции lib.rs. Если файл из ui/ поменяли, пока шла прошлая
+# сборка, cargo считает его уже учтённым — поэтому lib.rs всегда помечаем изменённым.
+(Get-Item src\lib.rs).LastWriteTime = Get-Date
 $version = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
 
 function Invoke-Checked([string]$what, [scriptblock]$cmd) {

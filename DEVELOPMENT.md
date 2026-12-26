@@ -86,6 +86,8 @@ src-tauri/src/extensions.rs  Windows: расширения Chrome (пакет .c
 src-tauri/src/import.rs   Windows: перенос вкладок, закладок, истории из других браузеров
 src-tauri/src/wallpaper.rs  живые обои стартовой страницы (схема wall://)
 ui/xmas.js, ui/live.js, ui/extras.js  новогоднее оформление, живые обои, перенос и расширения
+ui/snow.js                снег: сугроб — массив высот столбиков (осыпание, «лопата» под курсором), холст
+ui/apps.js                меню сервисов в углу стартовой страницы (settings.apps, null — стандартный список)
 src-tauri/src/win.rs      Windows: проверка и установка WebView2, окна ошибок, открыть файл / показать в папке
 src-tauri/src/downloads.rs  история загрузок, прогресс и скорость
 src-tauri/windows/hooks.nsh  установщик: регистрация Ferrum как браузера Windows

@@ -71,6 +71,20 @@ pub struct Pin {
     pub title: String,
 }
 
+/// Сервис в меню «точки» на стартовой странице.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppLink {
+    /// Имя стандартного сервиса (gmail, maps…): заголовок и значок подставит интерфейс.
+    pub key: String,
+    pub title: String,
+    pub url: String,
+    /// В верхней карточке «Избранное».
+    pub fav: bool,
+    /// Ещё и текстовой ссылкой рядом с кнопкой меню.
+    pub top: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -119,6 +133,10 @@ pub struct Settings {
     pub wallpaper_ver: u32,
     /// Кнопка «плавающее окно» при наведении на видео (Windows).
     pub pip_button: bool,
+    /// Меню сервисов на стартовой странице: показывать ли его и что в нём.
+    /// None — человек ничего не менял, список стандартный.
+    pub show_apps: bool,
+    pub apps: Option<Vec<AppLink>>,
 }
 
 impl Default for Settings {
@@ -148,6 +166,8 @@ impl Default for Settings {
             wallpaper: String::new(),
             wallpaper_ver: 0,
             pip_button: true,
+            show_apps: true,
+            apps: None,
         }
     }
 }

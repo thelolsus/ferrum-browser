@@ -66,6 +66,10 @@ const P = {
   volume: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
   muted: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/>',
   puzzle: '<path d="M10 4.500a2 2 0 0 1 4 0V6h4a1 1 0 0 1 1 1v4h-1.200a2 2 0 0 0 0 4H19v4a1 1 0 0 1-1 1h-4v-1.200a2 2 0 0 0-4 0V20H6a1 1 0 0 1-1-1v-4h1.200a2 2 0 0 0 0-4H5V7a1 1 0 0 1 1-1h4z"/>',
+  apps: [5, 12, 19].map((y) => [5, 12, 19].map((x) => `<circle cx="${x}" cy="${y}" r="2" fill="currentColor" stroke="none"/>`).join('')).join(''),
+  pencil: '<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 3L8 18.500z"/><path d="M14 6.500l3 3"/>',
+  check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2.500"/><circle cx="8.500" cy="9.500" r="1.600"/><path d="M4 17.500l5-5 4 4 3-3 4.500 4.500"/>',
   snow: '<path d="M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17"/><path d="M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/>',
   pip: '<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><rect x="11.5" y="11" width="7.5" height="5.5" rx="1" fill="currentColor" stroke="none"/>',
   tor: '<path d="M12 2.5c.4 1.6 1.4 2.6 3 3.2"/><circle cx="12" cy="14" r="7.5"/><ellipse cx="12" cy="14" rx="4.6" ry="7.5"/><ellipse cx="12" cy="14" rx="1.6" ry="7.5"/>',
@@ -635,6 +639,7 @@ function shieldPanel(box) {
 // ------------------------------------------------------------ панели
 function showPanel(name) {
   const was = panel;
+  closeApps();
   panel = name;
   $('#panel').hidden = false;
   renderPanel();
@@ -933,6 +938,7 @@ function settingsPanel(box) {
       el('div', { class: 'setting col' }, el('span', { class: 'txt' }, t('startBg')), bgs),
       desk(el('div', { class: 'setting' }, el('span', { class: 'txt' }, t('tabsPos')), seg)),
       desk((s.tabsPosition === 'left' || s.tabsPosition === 'right') ? sideRows(s, relook) : null),
+      sw('showApps', t('showApps'), t('showAppsSub')),
       desk(sw('showLogo', t('showLogo'), t('showLogoSub')))),
     xmasSettings(sw, group),
     group('shield', t('secProtection'),
@@ -1203,13 +1209,14 @@ function tickClock() {
   const now = new Date();
   $('#clock').textContent = now.toLocaleTimeString(LOCALES[LANG], { hour: '2-digit', minute: '2-digit' });
   const h = now.getHours();
-  $('#greet').textContent = t(h < 5 ? 'greetNight' : h < 12 ? 'greetMorning' : h < 18 ? 'greetDay' : h < 23 ? 'greetEvening' : 'greetNight');
+  $('#greet').textContent = t(h < 5 ? 'greetNight' : h < 12 ? 'greetMorning' : h < 18 ? 'greetDay' : h < 23 ? 'greetEvening' : 'greetNight') +
+    ' · ' + now.toLocaleDateString(LOCALES[LANG], { weekday: 'long', day: 'numeric', month: 'long' });
 }
 // Закреплённые сайты на стартовой: по умолчанию пусто, плитка «+» добавляет.
 function renderDial() {
   const pins = S.pins || [];
   const tiles = pins.map((p) => el('div', { class: 'tile', title: prettyUrl(p.url), onclick: () => go(p.url) },
-    favicon(p.url, p.title),
+    appIcon({ url: p.url, title: p.title }),
     el('span', { class: 'name' }, p.title || hostOf(p.url)),
     el('button', { class: 'unpin', title: t('unpin'), html: icon('x'),
       onclick: (e) => { e.stopPropagation(); call('remove_pin', { url: p.url }); } })));
@@ -1288,6 +1295,7 @@ function render() {
   $('#blank').hidden = !tab.url;
   if (!tab.url) renderDial();
   renderXmas();
+  renderApps();
   if (panel && !['suggest', 'history', 'addpin', 'update', 'downloads', 'import', 'ext', 'extadd', 'extmenu'].includes(panel) && panelState() !== panelKey) renderPanel();
   // Вкладку с видео на весь экран закрыли или сменили — возвращаем обычное окно.
   if (pageFs && (S.active !== pageFsTab || !tab.url)) {
@@ -1468,6 +1476,7 @@ function wire() {
 
 // Системная кнопка «Назад» на Android, когда странице уже некуда возвращаться.
 function onBack() {
+  if (appsBack()) return;
   if (panel) { closePanel(); $('#url').blur(); return; }
   if (activeTab().url) call('go_home');
   else call('exit_app');

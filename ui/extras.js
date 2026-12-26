@@ -120,7 +120,7 @@ function extAddPanel(box) {
   if (x.wait) body = [el('div', { class: 'empty' }, el('span', { class: 'spin big' }), t('extLoading'))];
   else if (!x.id) {
     body = [el('div', { class: 'empty' }, extError(x.error || '')),
-      el('div', { class: 'actions center' }, el('button', { class: 'btn', onclick: back }, t('back')))];
+      el('div', { class: 'actions center' }, el('button', { class: 'btn', onclick: back }, t('goBack')))];
   } else {
     const rights = extRights(x);
     const ok = el('button', { class: 'btn accent', onclick: async () => {
