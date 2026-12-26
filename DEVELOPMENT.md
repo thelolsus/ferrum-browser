@@ -87,6 +87,9 @@ src-tauri/src/import.rs   Windows: перенос вкладок, закладо
 src-tauri/src/wallpaper.rs  живые обои стартовой страницы (схема wall://)
 ui/xmas.js, ui/live.js, ui/extras.js  новогоднее оформление, живые обои, перенос и расширения
 ui/snow.js                снег: сугроб — массив высот столбиков (осыпание, «лопата» под курсором), холст
+src-tauri/src/spaces.rs   профили (свои вкладки, история, входы; остальные ждут в Browser::parked) и группы вкладок (+ тесты)
+ui/profiles.js, ui/groups.js  кнопка и меню профилей; группы, счётчики спрятанных вкладок, список всех вкладок
+src-tauri/src/account.rs  имя и аватарка аккаунта Google из шапки страниц Google (scripts/account.js), account.json
 ui/apps.js                меню сервисов в углу стартовой страницы (settings.apps, null — стандартный список)
 src-tauri/src/win.rs      Windows: проверка и установка WebView2, окна ошибок, открыть файл / показать в папке
 src-tauri/src/downloads.rs  история загрузок, прогресс и скорость

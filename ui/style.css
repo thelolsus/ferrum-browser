@@ -879,3 +879,98 @@ body.android #startsearch .sicon { left: 19px; }
 body.android .tile { width: auto; padding-top: 14px; }
 body.android .app .del { width: 26px; height: 26px; top: 3px; right: 10px; }
 @media (max-height: 640px) { #clock { font-size: 64px; } #start { padding-top: 8vh; } }
+
+/* ---------- аккаунт Google ---------- */
+#accbtn { width: 40px; height: 40px; padding: 4px; border: 0; border-radius: 50%; background: none; cursor: default; flex: none; transition: background .15s; }
+#accbtn:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.ava { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.app .fav.big .ava { width: 44px; height: 44px; border-radius: 50%; }
+
+/* ---------- группы вкладок ---------- */
+.tabgroup {
+  flex: none; display: flex; align-items: center; gap: 6px; height: 24px; max-width: 170px;
+  margin: 0 5px 6px 7px; padding: 0 10px; align-self: flex-end; border-radius: 8px;
+  background: var(--gc); color: var(--gt); font-size: 12px; font-weight: 650; cursor: default;
+  transition: filter .15s, transform .1s;
+}
+.tabgroup:hover { filter: brightness(1.1); }
+.tabgroup:active { transform: scale(.97); }
+.tabgroup .gname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabgroup.blank .gname { display: none; }
+.tabgroup.blank:not(.folded) { width: 14px; height: 14px; padding: 0; border-radius: 50%; margin-bottom: 11px; }
+.tabgroup .gcount { padding: 0 6px; border-radius: 7px; background: color-mix(in srgb, var(--gt) 22%, transparent); font-size: 11px; line-height: 16px; }
+.gloud { display: grid; place-items: center; flex: none; }
+.gloud svg { width: 14px; height: 14px; }
+.tabgroup.dragging { z-index: 3; box-shadow: var(--shadow-s); }
+.tab.grouped { background-image: linear-gradient(var(--gc), var(--gc)); background-size: 100% 2px; background-position: 0 100%; background-repeat: no-repeat; }
+.tab.grouped.active { background: linear-gradient(var(--gc), var(--gc)) 0 100% / 100% 2.5px no-repeat border-box, var(--bar); }
+.tabgroup + .tab::before { background: transparent; }
+.gdot { width: 12px; height: 12px; flex: none; border-radius: 50%; background: var(--gc); margin: 0 4px; }
+.group-pop .search { margin-bottom: 8px; }
+.group-pop .chips { padding: 0 2px 10px; }
+.group-pop .tabcolors { padding-top: 2px; }
+.row.danger { color: var(--danger); }
+
+body.tabs-left .tabgroup, body.tabs-right .tabgroup { align-self: stretch; max-width: none; height: 28px; margin: 6px 2px 2px; padding: 0 12px; }
+body.tabs-left .tabgroup .gname, body.tabs-right .tabgroup .gname { flex: 1; }
+body.tabs-left .tabgroup.blank:not(.folded), body.tabs-right .tabgroup.blank:not(.folded) { width: auto; height: 6px; border-radius: 3px; margin: 8px 4px 4px; }
+body.tabs-left .tab.grouped, body.tabs-right .tab.grouped { margin-left: 9px; background-size: 3px 100%; background-position: 0 0; }
+body.tabs-left .tab.grouped.active, body.tabs-right .tab.grouped.active { background: linear-gradient(var(--gc), var(--gc)) 0 0 / 3px 100% no-repeat, var(--bar); }
+body.side-compact .tabgroup { justify-content: center; padding: 0; }
+body.side-compact .tabgroup .gname { flex: none !important; max-width: 40px; font-size: 10.5px; text-overflow: clip; }
+body.side-compact .tabgroup.folded .gname, body.side-compact .tabgroup .gloud { display: none; }
+body.side-compact .tab.grouped { margin-left: 0 !important; }
+
+/* ---------- спрятанные вкладки ---------- */
+#tabstrip { position: relative; }
+#tabs { scroll-padding: 40px 52px; } /* чтобы открытая вкладка не пряталась под счётчиком */
+.more {
+  position: absolute; bottom: 8px; z-index: 4; height: 24px; padding: 0 8px 0 5px; border: 0; border-radius: 12px;
+  display: flex; align-items: center; gap: 2px; cursor: default; font-size: 12px; font-weight: 700;
+  background: var(--grad); color: #fff; box-shadow: 0 0 0 4px var(--strip), 0 0 14px 10px var(--strip);
+}
+#moreB { flex-direction: row-reverse; padding: 0 5px 0 8px; }
+.more svg { width: 14px; height: 14px; stroke-width: 2.6; }
+.more:hover { filter: brightness(1.1); }
+.more.loud { animation: torpulse 1.6s ease-in-out infinite; }
+body.tabs-left .more, body.tabs-right .more { transform: translateX(-50%); flex-direction: row; padding: 0 9px 0 6px; }
+#tabsmore {
+  flex: none; height: 28px; margin-bottom: 6px; padding: 0 6px 0 10px; border: 0; border-radius: 14px; cursor: default;
+  display: flex; align-items: center; gap: 2px; background: var(--field); color: var(--text); font-size: 12px; font-weight: 700; transition: background .15s;
+}
+#tabsmore:hover { background: var(--field-hover); }
+#tabsmore svg { width: 15px; height: 15px; }
+body.tabs-left #tabsmore, body.tabs-right #tabsmore { justify-content: center; margin: 0; }
+.attab { cursor: default; }
+.attab.in { box-shadow: inset 3px 0 0 var(--gc); border-radius: 4px 12px 12px 4px; }
+.attab.now .t { font-weight: 650; color: var(--accent); }
+.attab .icon { width: 28px; height: 28px; }
+.attab .gloud { color: var(--accent); }
+.gline { display: flex; align-items: center; gap: 4px; padding: 10px 8px 6px; font-size: 13px; font-weight: 650; }
+
+/* телефон: группы в списке вкладок */
+.groupline { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 8px 4px 0; }
+.groupline .icon { width: 36px; height: 36px; }
+.groupend { grid-column: 1 / -1; height: 1px; background: var(--line); margin: 6px 0; }
+.fold { display: grid; place-items: center; color: var(--muted); flex: none; }
+.fold svg { width: 18px; height: 18px; }
+.card.in { box-shadow: inset 0 3px 0 var(--gc); }
+
+/* ---------- профили ---------- */
+#profbtn { width: 34px; height: 34px; padding: 4px; margin: 0 2px; border: 0; border-radius: 50%; background: none; cursor: default; flex: none; transition: background .15s; }
+#profbtn:hover { background: var(--field-hover); }
+.ava.letter { display: grid; place-items: center; font-weight: 700; font-size: 13px; line-height: 1; }
+.prof-pop { width: 320px; padding: 8px; }
+.prof-pop .row .ava, .prof-row .ava { width: 26px; height: 26px; flex: none; }
+.prof-head { display: flex; align-items: center; gap: 14px; padding: 10px 10px 12px; }
+.prof-head .ava { width: 48px; height: 48px; flex: none; }
+.prof-head .ava.letter { font-size: 22px; }
+.prof-head .txt { min-width: 0; }
+.prof-head b { font-size: 15.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof-head .u { font-size: 12.5px; color: var(--muted); white-space: normal; line-height: 1.35; }
+.profcolors { padding: 14px 4px 18px; }
+.sheet form .chips { margin: 0 2px; }
+#panel.profile, #panel.groupmenu, #panel.tabmenu { background: color-mix(in srgb, var(--bg) 55%, transparent); }
+/* тёмные значки сайтов (GitHub, X…) на тёмной полоске — со светлым контуром */
+:root.dark .tab .fav.img img, :root.dark .attab .fav.img img, :root.dark .card .fav.img img { filter: drop-shadow(0 0 .6px rgba(255, 255, 255, .9)) drop-shadow(0 0 .6px rgba(255, 255, 255, .6)); }
+.groupline .grow, .actions .grow { flex: 1; }

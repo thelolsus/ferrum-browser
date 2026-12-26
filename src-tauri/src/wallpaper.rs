@@ -13,7 +13,7 @@ const MAX: u64 = 150 * 1024 * 1024;
 const PART: u64 = 4 * 1024 * 1024;
 
 fn file(app: &AppHandle) -> PathBuf {
-    with(app, |b| b.dir().join("wallpaper.bin"))
+    with(app, |b| b.root().join("wallpaper.bin"))
 }
 
 /// Очередной кусок файла (base64). `first` — начать заново.

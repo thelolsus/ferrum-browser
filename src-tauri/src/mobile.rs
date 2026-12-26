@@ -128,7 +128,22 @@ pub fn configure(app: &AppHandle) -> Res {
 
 /// Tor на Android включается для всего приложения (`set_proxy`), поэтому порт здесь не нужен.
 pub fn create(app: &AppHandle, id: u32, url: &str, _top: f64, _bottom: f64, _tor: Option<u16>, _muted: bool) -> Res {
-    call(app, "create", json!({ "id": id, "url": url }))
+    let profile = crate::with(app, |b| b.engine_profile(id)).unwrap_or_default();
+    call(app, "create", json!({ "id": id, "url": url, "profile": profile }))
+}
+
+/// Умеет ли системный WebView отдельные хранилища (нужен WebView не старее 2023 года).
+pub fn profiles_supported(app: &AppHandle) -> bool {
+    #[derive(Deserialize)]
+    struct Resp {
+        value: bool,
+    }
+    app.state::<Native>().0.run_mobile_plugin::<Resp>("profileSupport", json!({})).map(|r| r.value).unwrap_or(false)
+}
+
+/// Стереть хранилище удалённого профиля.
+pub async fn forget_profile(app: &AppHandle, id: &str) {
+    let _ = call(app, "deleteProfile", json!({ "profile": id }));
 }
 
 /// Системный WebView не сообщает, играет ли страница звук; заглушать вкладки — только на Windows.
@@ -164,7 +179,7 @@ pub fn action(app: &AppHandle, id: u32, action: &str) -> Res {
 }
 
 pub fn clear_data(app: &AppHandle) -> Res {
-    call(app, "clearData", json!({}))
+    call(app, "clearData", json!({ "profile": crate::with(app, |b| b.profile.clone()) }))
 }
 
 /// GET через Kotlin (HttpURLConnection): тело ответа как текст.
@@ -178,6 +193,20 @@ pub fn http_get(app: &AppHandle, url: &str) -> Option<String> {
         .run_mobile_plugin::<Resp>("httpGet", json!({ "url": url }))
         .ok()
         .map(|r| r.body)
+}
+
+/// Значение выражения JS на странице вкладки, в виде JSON.
+pub async fn read_page(app: &AppHandle, id: u32, js: &'static str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Resp {
+        value: String,
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Native>().0.run_mobile_plugin::<Resp>("readPage", json!({ "id": id, "script": js })).ok().map(|r| r.value)
+    })
+    .await
+    .ok()?
 }
 
 /// open | show | cancel (пауза в DownloadManager недоступна).

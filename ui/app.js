@@ -67,6 +67,11 @@ const P = {
   muted: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/>',
   puzzle: '<path d="M10 4.500a2 2 0 0 1 4 0V6h4a1 1 0 0 1 1 1v4h-1.200a2 2 0 0 0 0 4H19v4a1 1 0 0 1-1 1h-4v-1.200a2 2 0 0 0-4 0V20H6a1 1 0 0 1-1-1v-4h1.200a2 2 0 0 0 0-4H5V7a1 1 0 0 1 1-1h4z"/>',
   apps: [5, 12, 19].map((y) => [5, 12, 19].map((x) => `<circle cx="${x}" cy="${y}" r="2" fill="currentColor" stroke="none"/>`).join('')).join(''),
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4.500 20.500c.8-4 3.800-6 7.500-6s6.700 2 7.500 6"/>',
+  group: '<rect x="3" y="8" width="18" height="12" rx="2.500"/><path d="M5 8V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  ungroup: '<path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/><path d="M12 15V4M8 8l4-4 4 4"/>',
   pencil: '<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 3L8 18.500z"/><path d="M14 6.500l3 3"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2.500"/><circle cx="8.500" cy="9.500" r="1.600"/><path d="M4 17.500l5-5 4 4 3-3 4.500 4.500"/>',
@@ -407,6 +412,13 @@ function wireWindow() {
   call('window_ctl', { action: 'state' });
 }
 
+// Соседняя вкладка; свёрнутые группы пропускаем.
+function stepTab(by) {
+  const seen = S.tabs.filter((x) => x.id === S.active || !(groupOf(x) && groupOf(x).collapsed));
+  const next = seen[(seen.findIndex((x) => x.id === S.active) + by + seen.length) % seen.length];
+  if (next) activateTab(next.id);
+}
+
 // Горячие клавиши — и из интерфейса, и со страницы (ядро присылает событие "shortcut").
 function runShortcut(name) {
   switch (name) {
@@ -414,6 +426,7 @@ function runShortcut(name) {
     case 'newtab': newTab(); break;
     case 'newtortab': newTorTab(); break;
     case 'pip': togglePip(); break;
+    case 'alltabs': togglePanel('alltabs'); break;
     case 'closetab': closeTab(S.active); break;
     case 'address':
       if (document.body.classList.contains('fullscreen')) toggleFullscreen();
@@ -422,13 +435,8 @@ function runShortcut(name) {
     case 'history': togglePanel('history'); break;
     case 'bookmarks': togglePanel('bookmarks'); break;
     case 'downloads': togglePanel('downloads'); break;
-    case 'nexttab': case 'prevtab': {
-      const i = S.tabs.findIndex((x) => x.id === S.active);
-      const n = S.tabs.length;
-      const next = S.tabs[(i + (name === 'prevtab' ? n - 1 : 1)) % n];
-      if (next) activateTab(next.id);
-      break;
-    }
+    case 'nexttab': stepTab(1); break;
+    case 'prevtab': stepTab(-1); break;
   }
 }
 
@@ -668,7 +676,7 @@ let panelShown = '', panelKey = '';
 function panelState() {
   if (['settings', 'shield', 'reward'].includes(panel)) return JSON.stringify([panel, S.settings]);
   return JSON.stringify([panel, S.settings, S.bookmarks, S.pins, S.active, S.torMode,
-    S.tabs.map((x) => [x.id, x.url, x.title, x.pinned, x.muted, x.color]), update && [update.version, update.ready]]);
+    S.tabs.map((x) => [x.id, x.url, x.title, x.pinned, x.muted, x.color, x.group]), S.groups, S.profile, update && [update.version, update.ready]]);
 }
 function renderPanel() {
   const box = $('#panel');
@@ -679,6 +687,7 @@ function renderPanel() {
     menu: menuPanel, tabs: tabsPanel, history: historyPanel, bookmarks: bookmarksPanel,
     settings: settingsPanel, suggest: suggestPanel, addpin: addPinPanel, update: updatePanel,
     downloads: downloadsPanel, shield: shieldPanel, tabmenu: tabMenuPanel, reward: rewardPanel,
+    alltabs: allTabsPanel, groupmenu: groupMenuPanel, profile: profilePanel, profedit: profEditPanel,
     import: importPanel, ext: extPanel, extadd: extAddPanel, extmenu: extMenuPanel,
   }[panel];
   if (fn) fn(box);
@@ -690,6 +699,8 @@ function menuPanel(box) {
   const item = (ic, text, fn, kbd) =>
     el('button', { class: 'row', onclick: fn, html: icon(ic) }, el('span', { class: 'txt' }, text), kbd ? el('span', { class: 'kbd' }, kbd) : null);
   const list = el('div', { class: 'menu-list' },
+    isAndroid ? el('button', { class: 'row prof-row', onclick: () => showPanel('profile') }, profAvatar(curProfile(), ACC), el('span', { class: 'txt' }, profLabel(curProfile(), ACC)), el('span', { class: 'fold', html: icon('forward') })) : null,
+    isAndroid ? el('hr') : null,
     item('plus', t('newTab'), () => newTab(), kb('Ctrl+T')),
     isAndroid
       ? el('button', { class: 'row tor-row' + (S.torMode ? ' on' : ''), onclick: toggleTorMode, html: icon('tor') },
@@ -700,6 +711,7 @@ function menuPanel(box) {
     tab.url ? item('star', isBookmarked(tab.url) ? t('removeBookmark') : t('addBookmark'), () => { closePanel(); toggleBookmark(); }, kb('Ctrl+D')) : null,
     tab.url ? item('pin', isPinned(tab.url) ? t('unpinPage') : t('pinPage'), () => { closePanel(); togglePin(); }) : null,
     el('hr'),
+    isAndroid ? null : item('tabs', t('allTabs'), () => showPanel('alltabs'), 'Ctrl+Shift+A'),
     item('bookmarks', t('bookmarks'), () => showPanel('bookmarks'), kb('Ctrl+B')),
     item('history', t('history'), () => showPanel('history'), kb('Ctrl+H')),
     item('download', t('downloads'), () => showPanel('downloads'), kb('Ctrl+J')),
@@ -743,6 +755,7 @@ function tabMenuPanel(box) {
       togglePip();
     }),
     item('pin', tab.pinned ? t('unpinTab') : t('pinTab'), () => { closePanel(); call('pin_tab', { id: tab.id, on: !tab.pinned }); }),
+    groupRows(tab, item),
     el('hr'),
     el('div', { class: 'pop-label' }, t('tabColor')),
     colors,
@@ -750,20 +763,26 @@ function tabMenuPanel(box) {
     tab.pinned ? null : item('close', t('closeTab'), () => { closePanel(); closeTab(tab.id); }));
   box.replaceChildren(pop);
   box.onclick = (e) => { if (e.target === box) closePanel(); };
-  // Ставим меню у курсора, не вылезая за окно.
-  const p = box.getBoundingClientRect();
-  const w = pop.offsetWidth, h = pop.offsetHeight;
-  pop.style.right = 'auto';
-  pop.style.left = Math.max(6, Math.min(tabMenu.x - p.left, p.width - w - 6)) + 'px';
-  pop.style.top = Math.max(6, Math.min(tabMenu.y - p.top, p.height - h - 6)) + 'px';
+  popAt(box, pop, tabMenu.x, tabMenu.y);
 }
 
 function tabsPanel(box) {
   box.onclick = null;
   const grid = el('div', { class: 'grid' });
+  let inGroup = 0;
   for (const tab of S.tabs) {
-    grid.append(el('div', { class: 'card' + (tab.id === S.active ? ' active' : '') + (tab.pinned ? ' pinned' : ''),
-        style: tab.color ? '--tc:' + tab.color : null,
+    const g = groupOf(tab);
+    if (g && g.id !== inGroup) grid.append(el('div', { class: 'groupline', style: groupStyle(g),
+      onclick: () => call('collapse_group', { id: g.id, on: !g.collapsed }),
+      oncontextmenu: (e) => { e.preventDefault(); openGroupMenu(g.id, e.clientX, e.clientY); } },
+      el('span', { class: 'gdot' }), el('b', {}, groupTitle(g)), el('span', { class: 'u' }, t('groupCount', S.tabs.filter((x) => x.group === g.id).length)),
+      el('span', { class: 'grow' }), el('button', { class: 'icon', html: icon('pencil'), onclick: (e) => { e.stopPropagation(); openGroupMenu(g.id, e.clientX, e.clientY); } }),
+      el('span', { class: 'fold', html: icon(g.collapsed ? 'down' : 'up') })));
+    else if (!g && inGroup) grid.append(el('div', { class: 'groupend' }));
+    inGroup = g ? g.id : 0;
+    if (g && g.collapsed) continue;
+    grid.append(el('div', { class: 'card' + (tab.id === S.active ? ' active' : '') + (tab.pinned ? ' pinned' : '') + (g ? ' in' : ''),
+        style: (tab.color ? '--tc:' + tab.color + ';' : '') + (g ? groupStyle(g) : '') || null,
         onclick: () => activateTab(tab.id),
         oncontextmenu: (e) => { e.preventDefault(); openTabMenu(tab.id, e.clientX, e.clientY); } },
       el('div', { style: 'display:flex;gap:8px;align-items:center' }, favicon(tab.url, tab.title),
@@ -939,6 +958,7 @@ function settingsPanel(box) {
       desk(el('div', { class: 'setting' }, el('span', { class: 'txt' }, t('tabsPos')), seg)),
       desk((s.tabsPosition === 'left' || s.tabsPosition === 'right') ? sideRows(s, relook) : null),
       sw('showApps', t('showApps'), t('showAppsSub')),
+      sw('showAccount', t('showAccount'), t('showAccountSub')),
       desk(sw('showLogo', t('showLogo'), t('showLogoSub')))),
     xmasSettings(sw, group),
     group('shield', t('secProtection'),
@@ -1052,6 +1072,8 @@ function tabEl(tab) {
   if (tab.tor) cls.push('tor');
   if (tab.audible && !tab.muted) cls.push('audible');
   if (tab.color) cls.push('colored');
+  const g = groupOf(tab);
+  if (g) cls.push('grouped');
   // Кнопка звука остаётся и в тишине, если на сайте уже был звук (звонок в Meet молчит, пока все молчат).
   const sound = (tab.audible || tab.muted || tab.hadAudio) && !isAndroid
     ? el('button', { class: 'snd' + (tab.muted ? ' muted' : tab.audible ? '' : ' idle'), title: tab.muted ? t('unmute') : t('mute'), html: icon(tab.muted ? 'muted' : 'volume'),
@@ -1061,7 +1083,7 @@ function tabEl(tab) {
   const title = tab.title || (tab.url ? hostOf(tab.url) : (tab.tor ? t('torTabTitle') : t('newTab')));
   return el('div', {
     class: cls.join(' '), role: 'tab', title, 'data-id': tab.id,
-    style: tab.color ? '--tc:' + tab.color : null,
+    style: (tab.color ? '--tc:' + tab.color + ';' : '') + (g ? groupStyle(g) : '') || null,
     onmousedown: (e) => {
       if (e.button === 1) { e.preventDefault(); closeTab(tab.id); return; }
       if (e.button === 0) drag = { id: tab.id, el: e.currentTarget, startX: e.clientX, startY: e.clientY, moved: false };
@@ -1087,18 +1109,28 @@ function renderTabs() {
   $('#tabcount span').textContent = S.tabs.length > 99 ? ':D' : S.tabs.length;
   if (drag) return;
   const box = $('#tabs');
-  const els = S.tabs.map((tab) => {
+  const els = [];
+  const cached = (id, key, make) => {
+    const old = tabCache.get(id);
+    if (old && old.key === key) { old.el.hidden = false; return old.el; }
+    const e = make();
+    tabCache.set(id, { key, el: e });
+    return e;
+  };
+  let inGroup = 0;
+  for (const tab of S.tabs) {
+    // Перед первой вкладкой группы — её ярлык; вкладки свёрнутой группы не показываем.
+    const g = groupOf(tab);
+    if (g && g.id !== inGroup) els.push(cached('g' + g.id, groupKey(g), () => groupEl(g)));
+    inGroup = g ? g.id : 0;
+    if (g && g.collapsed) continue;
     let origin = '';
     try { origin = new URL(tab.url).origin; } catch { /* стартовая страница */ }
     const key = JSON.stringify([tab.id === S.active, tab.pinned, tab.tor, tab.audible, tab.muted, tab.hadAudio, tab.color,
-      tab.title, origin, !!tab.url, tab.loading, LANG]);
-    const old = tabCache.get(tab.id);
-    if (old && old.key === key) return old.el;
-    const e = tabEl(tab);
-    tabCache.set(tab.id, { key, el: e });
-    return e;
-  });
-  for (const id of tabCache.keys()) if (!S.tabs.some((x) => x.id === id)) tabCache.delete(id);
+      tab.title, origin, !!tab.url, tab.loading, LANG, g && g.color, tab.group]);
+    els.push(cached(tab.id, key, () => tabEl(tab)));
+  }
+  for (const id of tabCache.keys()) if (!els.includes(tabCache.get(id).el)) tabCache.delete(id);
   if (els.length !== box.children.length || els.some((e, i) => box.children[i] !== e)) box.replaceChildren(...els);
   // Новая активная вкладка всегда видна, даже если полоска прокручена.
   if (S.active !== lastActive) {
@@ -1106,6 +1138,7 @@ function renderTabs() {
     const a = box.querySelector('.tab.active');
     if (a) requestAnimationFrame(() => a.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   }
+  updateOverflow();
 }
 
 function wireTabDrag() {
@@ -1126,13 +1159,13 @@ function wireTabDrag() {
       if (Math.abs(d) < 6) return;
       drag.moved = true;
       drag.el.classList.add('dragging');
+      // Тянем группу — её вкладки на это время складываются в ярлык.
+      if (drag.group) for (const n of box.children) if (n.dataset.id && stripTab(n)?.group === drag.group) n.hidden = true;
       document.body.classList.add('dragging-tab');
     }
     // Ставим вкладку перед первой соседкой, чей центр дальше курсора.
-    const tab = S.tabs.find((x) => x.id === drag.id);
     const pos = side ? e.clientY : e.clientX;
-    const others = [...box.querySelectorAll('.tab')].filter((n) => n !== drag.el &&
-      S.tabs.find((x) => x.id === +n.dataset.id)?.pinned === !!(tab && tab.pinned));
+    const others = dragNeighbours(box, drag);
     let before = null;
     for (const n of others) {
       const r = n.getBoundingClientRect();
@@ -1140,8 +1173,8 @@ function wireTabDrag() {
     }
     if (before) { if (drag.el.nextSibling !== before) box.insertBefore(drag.el, before); }
     else if (others.length) {
-      const last = others[others.length - 1];
-      if (last.nextSibling !== drag.el) last.after(drag.el);
+      const last = drag.group ? box.lastElementChild : others[others.length - 1];
+      if (last !== drag.el && last.nextSibling !== drag.el) last.after(drag.el);
     }
     // У края полоски — прокручиваем.
     const r = box.getBoundingClientRect();
@@ -1163,8 +1196,9 @@ function finishDrag() {
   // а полоска не «прыгает» обратно к старому порядку.
   d.el.classList.remove('dragging');
   document.body.classList.remove('dragging-tab');
-  const to = [...$('#tabs').children].indexOf(d.el);
-  call('move_tab', { id: d.id, to: Math.max(0, to) }).then(() => { drag = null; renderTabs(); });
+  const to = dropIndex(d);
+  const sent = d.group ? call('move_group', { id: d.group, to }) : call('move_tab', { id: d.id, to, group: dropGroup(d) });
+  sent.then(() => { drag = null; renderTabs(); });
 }
 
 // Ширина боковой панели вкладок: тянуть за край; уже ~100 px — «только значки».
@@ -1210,7 +1244,7 @@ function tickClock() {
   $('#clock').textContent = now.toLocaleTimeString(LOCALES[LANG], { hour: '2-digit', minute: '2-digit' });
   const h = now.getHours();
   $('#greet').textContent = t(h < 5 ? 'greetNight' : h < 12 ? 'greetMorning' : h < 18 ? 'greetDay' : h < 23 ? 'greetEvening' : 'greetNight') +
-    ' · ' + now.toLocaleDateString(LOCALES[LANG], { weekday: 'long', day: 'numeric', month: 'long' });
+    (accFirst() ? ', ' + accFirst() : '') + ' · ' + now.toLocaleDateString(LOCALES[LANG], { weekday: 'long', day: 'numeric', month: 'long' });
 }
 // Закреплённые сайты на стартовой: по умолчанию пусто, плитка «+» добавляет.
 function renderDial() {
@@ -1243,6 +1277,7 @@ function applyStaticText() {
   $('#dlbtn').title = t('downloads') + (isAndroid ? '' : ' (Ctrl+J)');
   $('#pipbtn').title = t('pip') + ' (Alt+P)';
   $('#extbtn').title = t('extTitle');
+  $('#tabsmore').title = t('allTabs') + ' (Ctrl+Shift+A)';
   $('#extinstall').textContent = t('extInstallHere');
   $('#newtab').dataset.label = t('newTab');
   for (const b of document.querySelectorAll('#winctl button')) {
@@ -1296,7 +1331,9 @@ function render() {
   if (!tab.url) renderDial();
   renderXmas();
   renderApps();
-  if (panel && !['suggest', 'history', 'addpin', 'update', 'downloads', 'import', 'ext', 'extadd', 'extmenu'].includes(panel) && panelState() !== panelKey) renderPanel();
+  renderProfile();
+  if (panel === 'alltabs') renderAllTabs();
+  if (panel && !['suggest', 'history', 'addpin', 'update', 'downloads', 'import', 'ext', 'extadd', 'extmenu', 'alltabs', 'groupmenu', 'profile', 'profedit'].includes(panel) && panelState() !== panelKey) renderPanel();
   // Вкладку с видео на весь экран закрыли или сменили — возвращаем обычное окно.
   if (pageFs && (S.active !== pageFsTab || !tab.url)) {
     pageFs = false;
@@ -1351,6 +1388,8 @@ function wire() {
   $('#torbadge').onclick = () => toast(torText());
   $('#pipbtn').innerHTML = icon('pip');
   $('#pipbtn').onclick = togglePip;
+  $('#profbtn').onclick = () => togglePanel('profile');
+  wireOverflow();
   $('#extbtn').innerHTML = icon('puzzle');
   $('#extbtn').onclick = () => togglePanel('extmenu');
   $('#extinstall').onclick = () => prepareExt({ source: activeTab().url, file: null });
@@ -1440,6 +1479,7 @@ function wire() {
     const k = /^[a-z]$/i.test(e.key) || !/^Key[A-Z]$/.test(e.code) ? e.key.toLowerCase() : e.code[3].toLowerCase();
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey && k === 'n' && !isAndroid) { e.preventDefault(); newTorTab(); }
+    else if (ctrl && e.shiftKey && k === 'a' && !isAndroid) { e.preventDefault(); togglePanel('alltabs'); }
     else if (e.altKey && !ctrl && e.code === 'KeyP' && !isAndroid) { e.preventDefault(); togglePip(); }
     else if (ctrl && k === 't') { e.preventDefault(); newTab(); }
     else if (ctrl && k === 'w') { e.preventDefault(); closeTab(S.active); }
@@ -1453,13 +1493,7 @@ function wire() {
     else if (e.key === 'Escape' && document.body.classList.contains('fullscreen') && !panel) { e.preventDefault(); toggleFullscreen(); }
     else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); call('go_back'); }
     else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); call('go_forward'); }
-    else if (ctrl && e.key === 'Tab') {
-      e.preventDefault();
-      const i = S.tabs.findIndex((x) => x.id === S.active);
-      const n = S.tabs.length;
-      const next = S.tabs[(i + (e.shiftKey ? n - 1 : 1)) % n];
-      if (next) activateTab(next.id);
-    }
+    else if (ctrl && e.key === 'Tab') { e.preventDefault(); stepTab(e.shiftKey ? -1 : 1); }
     else if (e.key === 'Escape' && panel && panel !== 'suggest') { e.preventDefault(); closePanel(); }
     // Печать, сохранение и код страницы относились бы к самому интерфейсу Ferrum.
     else if (ctrl && ['p', 's', 'u'].includes(k)) e.preventDefault();
@@ -1494,13 +1528,16 @@ async function start() {
   await listen('pagefullscreen', (e) => onPageFullscreen(!!e.payload));
   await listen('downloads', (e) => onDownloads(e.payload));
   await listen('tor', (e) => onTor(e.payload));
+  await listen('account', (e) => onAccount(e.payload));
   await listen('hidepanel', hidePanel); // ядро само открыло вкладку (ссылка из другой программы)
   TOR = (await invoke('tor_status').catch(() => null)) || TOR;
   const snap = await call('init', { top: measure().top, bottom: 0 });
   if (snap) S = snap;
   if (S.settings && S.settings.background === 'image') BGIMG = (await invoke('get_background').catch(() => '')) || '';
   loadExt();
+  await loadAccount();
   render();
+  tickClock();
   pushViewport();
   dlCount = -1;
   onDownloads((await invoke('get_downloads').catch(() => [])) || []);

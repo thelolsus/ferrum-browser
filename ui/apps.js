@@ -16,7 +16,36 @@ const APP_ICONS = new Map(DEFAULT_APPS.filter((a) => a[2]).map((a) => [a[1], `ht
 const APP_BRANDS = { youtube: 'YouTube', gemini: 'Gemini', gmail: 'Gmail', meet: 'Meet', keep: 'Keep', play: 'Google Play' };
 
 const appList = () => (S.settings.apps || DEFAULT_APPS.map(([key, url, , fav, top]) => ({ key, url, title: '', fav: !!fav, top: !!top })));
-const appName = (a) => a.title || (a.key ? APP_BRANDS[a.key] || t('app_' + a.key) : hostOf(a.url));
+const appName = (a) => a.title || (a.key === 'account' && accName()) || (a.key ? APP_BRANDS[a.key] || t('app_' + a.key) : hostOf(a.url));
+
+// ------------------------------------------------------------ аккаунт Google
+// Имя и аватарка приходят из шапки страниц Google, где человек вошёл (ядро, account.rs).
+let ACC = null; // { name, avatar }
+async function loadAccount() {
+  ACC = await invoke('get_account').catch(() => null);
+}
+async function onAccount(fresh) {
+  if (!fresh) ACC = null;
+  else {
+    const here = () => fresh.profile === (S.profile || '');
+    let avatar = '';
+    if (fresh.src) {
+      avatar = await fetch(fresh.src, { referrerPolicy: 'no-referrer', credentials: 'omit' }).then((r) => (r.ok ? r.blob() : null))
+        .then((b) => (b && b.type.startsWith('image/') && b.size < 250000 ? readBase64(b).then((d) => `data:${b.type};base64,${d}`) : '')).catch(() => '');
+    }
+    // Картинка не скачалась — пока оставляем прежнюю того же человека.
+    if (!avatar && here() && ACC && ACC.name === fresh.name) avatar = ACC.avatar;
+    invoke('save_account', { profile: fresh.profile, name: fresh.name, avatar }).catch(() => {});
+    if (!here()) return; // пока качали картинку, открыли другой профиль
+    ACC = { name: fresh.name, avatar };
+  }
+  tickClock();
+  renderApps(true);
+  renderProfile();
+}
+const accName = () => (ACC && S.settings && S.settings.showAccount !== false ? ACC.name : '');
+const accFirst = () => { const n = accName().split(' ')[0]; return n.length <= 18 ? n : ''; };
+const accPic = (cls) => (ACC && ACC.avatar && S.settings.showAccount !== false ? el('img', { class: cls, src: ACC.avatar, alt: '', draggable: 'false' }) : null);
 
 let appsOpen = false;   // меню на экране
 let appsEdit = false;   // включён карандаш
@@ -34,6 +63,7 @@ async function saveApps(list) {
 const appIconOk = new Map();
 function appIcon(a) {
   const quiet = torActive() && !isAndroid;
+  if (a.key === 'account') { const pic = accPic('ava'); if (pic) return el('span', { class: 'fav big' }, pic); }
   if (a.key === 'images') return el('span', { class: 'fav glyph', html: icon('image') });
   const src = APP_ICONS.get(a.url);
   if (!src || appIconOk.get(src) === false || (quiet && !appIconOk.get(src))) return favicon(a.url, appName(a), quiet);
@@ -56,13 +86,14 @@ function renderApps(force) {
   box.hidden = !show;
   if (!show) return;
   const list = appList();
-  const key = JSON.stringify([list, LANG]);
+  const key = JSON.stringify([list, LANG, accName(), !!accPic('')]);
   if (key !== quickKey || force) {
     quickKey = key;
     box.replaceChildren(
       ...list.filter((a) => a.top).map((a) => el('button', { type: 'button', class: 'qlink', title: prettyUrl(a.url), onclick: (e) => openApp(a, e), onauxclick: (e) => openApp(a, e) }, appName(a))),
       el('button', { type: 'button', id: 'appsbtn', class: 'icon', title: t('appsTitle'), 'aria-haspopup': 'true', 'aria-expanded': String(appsOpen), html: icon('apps'),
-        onclick: () => (appsOpen ? closeApps() : openApps()) }));
+        onclick: () => (appsOpen ? closeApps() : openApps()) }),
+      ...(accPic('') ? [el('button', { type: 'button', id: 'accbtn', title: accName(), onclick: () => showPanel('profile') }, accPic('ava'))] : []));
     if (appsOpen) drawApps();
   }
 }

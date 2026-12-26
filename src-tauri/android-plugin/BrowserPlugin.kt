@@ -38,6 +38,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
@@ -63,6 +64,8 @@ class TabArgs {
     var id: Int = 0
     var url: String? = null
     var action: String? = null
+    /** Хранилище входов и cookie; пусто — основной профиль. */
+    var profile: String = ""
 }
 
 @InvokeArg
@@ -89,6 +92,12 @@ class DownloadArgs {
 @InvokeArg
 class HttpArgs {
     var url: String = ""
+}
+
+@InvokeArg
+class ReadArgs {
+    var id: Int = 0
+    var script: String = ""
 }
 
 @InvokeArg
@@ -226,6 +235,9 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
     override fun onPause() {
         tabs.values.forEach { it.onPause() }
         CookieManager.getInstance().flush()
+        if (multiProfile) ProfileStore.getInstance().allProfileNames.forEach { n ->
+            ProfileStore.getInstance().getProfile(n)?.cookieManager?.flush()
+        }
     }
 
     override fun onResume() {
@@ -270,9 +282,28 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
 
     // ------------------------------------------------------------ вкладки
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun makeWebView(id: Int): WebView {
+    /** Отдельные хранилища для профилей: есть в системном WebView примерно с 2023 года. */
+    private val multiProfile: Boolean by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
+
+    /** Новый WebView в хранилище профиля. Назначать профиль нужно до любого обращения к WebView. */
+    private fun newWebView(profile: String): WebView {
         val wv = WebView(activity)
+        if (profile.isNotEmpty()) {
+            // Без отдельного хранилища страница открылась бы с чужими входами — лучше ошибка.
+            check(multiProfile) { "profiles are not supported by this WebView" }
+            ProfileStore.getInstance().getOrCreateProfile(profile)
+            WebViewCompat.setProfile(wv, profile)
+        }
+        return wv
+    }
+
+    private fun cookiesOf(profile: String): CookieManager =
+        if (profile.isEmpty() || !multiProfile) CookieManager.getInstance()
+        else ProfileStore.getInstance().getOrCreateProfile(profile).cookieManager
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun makeWebView(id: Int, profile: String): WebView {
+        val wv = newWebView(profile)
         wv.setBackgroundColor(Color.WHITE)
         val s = wv.settings
         s.javaScriptEnabled = true
@@ -288,8 +319,9 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         // Убираем пометку «wv», чтобы сайты не считали нас встроенным окном приложения.
         s.userAgentString = s.userAgentString.replace("; wv)", ")")
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !blockThirdPartyCookies)
+        val cookies = cookiesOf(profile)
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(wv, !blockThirdPartyCookies)
         // Скрипт блокировщика — в начале каждой страницы и каждого фрейма.
         val script = pageScript
         val earlyScript = script.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
@@ -335,7 +367,7 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
             // target=_blank и window.open: узнаём адрес через временный WebView и
             // просим ядро открыть его новой вкладкой.
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-                val temp = WebView(activity)
+                val temp = newWebView(profile) // то же хранилище, что у страницы, иначе WebView откажет
                 var done = false
                 fun take(url: String?) {
                     if (done || url.isNullOrEmpty() || url == "about:blank") return
@@ -404,7 +436,7 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            download(url, userAgent, contentDisposition, mimeType)
+            download(url, userAgent, contentDisposition, mimeType, cookies)
         }
         return wv
     }
@@ -435,7 +467,7 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
         return true
     }
 
-    private fun download(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+    private fun download(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, cookies: CookieManager) {
         if (!url.startsWith("http")) {
             Toast.makeText(activity, t("Цей файл не можна завантажити", "Этот файл нельзя скачать", "This file cannot be downloaded"), Toast.LENGTH_SHORT).show()
             return
@@ -448,7 +480,7 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             if (userAgent != null) req.addRequestHeader("User-Agent", userAgent)
-            CookieManager.getInstance().getCookie(url)?.let { req.addRequestHeader("Cookie", it) }
+            cookies.getCookie(url)?.let { req.addRequestHeader("Cookie", it) }
             val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val dmId = dm.enqueue(req)
             val o = JSObject()
@@ -599,7 +631,7 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(TabArgs::class.java)
         ui(invoke) {
             tabs.remove(args.id)?.let { container?.removeView(it); it.destroy() }
-            val wv = makeWebView(args.id)
+            val wv = makeWebView(args.id, args.profile)
             wv.visibility = View.GONE
             tabs[args.id] = wv
             container?.addView(wv, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -692,11 +724,37 @@ class BrowserPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun profileSupport(invoke: Invoke) {
+        activity.runOnUiThread { invoke.resolve(JSObject().put("value", multiProfile)) }
+    }
+
+    /** Удалённый профиль: стереть cookie, входы и данные сайтов. Его вкладки уже закрыты. */
+    @Command
+    fun deleteProfile(invoke: Invoke) {
+        val profile = invoke.parseArgs(TabArgs::class.java).profile
+        ui(invoke) { if (multiProfile && profile.isNotEmpty()) ProfileStore.getInstance().deleteProfile(profile) }
+    }
+
+    /** Значение выражения JS на странице вкладки (JSON). Нет вкладки — null. */
+    @Command
+    fun readPage(invoke: Invoke) {
+        val args = invoke.parseArgs(ReadArgs::class.java)
+        activity.runOnUiThread {
+            val wv = tabs[args.id]
+            if (wv == null) invoke.resolve(JSObject().put("value", "null"))
+            else wv.evaluateJavascript(args.script) { invoke.resolve(JSObject().put("value", it ?: "null")) }
+        }
+    }
+
+    @Command
     fun clearData(invoke: Invoke) {
+        val profile = invoke.parseArgs(TabArgs::class.java).profile
         ui(invoke) {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            WebStorage.getInstance().deleteAllData()
+            val cookies = cookiesOf(profile)
+            cookies.removeAllCookies(null)
+            cookies.flush()
+            if (profile.isEmpty() || !multiProfile) WebStorage.getInstance().deleteAllData()
+            else ProfileStore.getInstance().getOrCreateProfile(profile).webStorage.deleteAllData()
             tabs.values.forEach { it.clearCache(true); it.clearFormData() }
         }
     }

@@ -11,9 +11,11 @@
 //! Важное правило: блокировку состояния никогда не держим во время вызова
 //! движка — движок ждёт главный поток, а главный поток может ждать состояние.
 
+mod account;
 mod adblock;
 mod core;
 mod downloads;
+mod spaces;
 mod tor;
 mod wallpaper;
 #[cfg(desktop)]
@@ -145,8 +147,9 @@ pub(crate) fn tab_started_download(app: &AppHandle, id: u32, url: &str) {
 }
 fn activate(app: &AppHandle, id: u32) -> Res {
     let ok = with(app, |b| {
-        if b.tab(id).is_some() {
+        if b.is_current(id) {
             b.active = id;
+            b.reveal(id);
             b.save_session();
             true
         } else {
@@ -166,11 +169,20 @@ fn open_tab(app: &AppHandle, url: Option<String>) -> Res {
 }
 
 fn open_tab_ex(app: &AppHandle, url: Option<String>, tor: bool) -> Res {
+    open_tab_in(app, url, tor, 0)
+}
+
+/// Новая вкладка; `group` — сразу в группу, в её конец (0 — просто в конец полоски).
+fn open_tab_in(app: &AppHandle, url: Option<String>, tor: bool, group: u32) -> Res {
     let url = url.unwrap_or_default();
     with(app, |b| {
         b.overlay = false;
         let tor = tor || (b.tor_mode && !url.is_empty());
-        b.add_tab_ex(url, tor);
+        let id = b.add_tab_ex(url, tor);
+        if group != 0 {
+            b.group_tabs(&[id], Some(group), "", "");
+            b.reveal(id);
+        }
         b.save_session();
     });
     sync_view(app)?;
@@ -183,7 +195,7 @@ fn open_tab_ex(app: &AppHandle, url: Option<String>, tor: bool) -> Res {
 /// Запускает Tor (если ещё не запущен) и возвращает порт локального прокси.
 /// Состояние подключения уходит интерфейсу событием `tor`.
 fn ensure_tor(app: &AppHandle) -> Res<u16> {
-    let dir = with(app, |b| b.dir().join("tor"));
+    let dir = with(app, |b| b.root().join("tor"));
     let handle = tauri::async_runtime::handle();
     let _guard = handle.inner().enter();
     let ui = app.clone();
@@ -265,9 +277,9 @@ async fn pin_tab(app: AppHandle, id: u32, on: bool) -> Res {
 }
 
 #[tauri::command]
-async fn move_tab(app: AppHandle, id: u32, to: usize) -> Res {
+async fn move_tab(app: AppHandle, id: u32, to: usize, group: Option<u32>) -> Res {
     with(&app, |b| {
-        b.move_tab(id, to);
+        b.move_tab(id, to, group.unwrap_or(0));
         b.save_session();
     });
     emit_now(&app);
@@ -276,10 +288,7 @@ async fn move_tab(app: AppHandle, id: u32, to: usize) -> Res {
 
 #[tauri::command]
 async fn set_tab_color(app: AppHandle, id: u32, color: String) -> Res {
-    let ok = color.is_empty() || (color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit()));
-    if !ok {
-        return Err("bad color".into());
-    }
+    check_color(&color)?;
     with(&app, |b| {
         if let Some(t) = b.tab_mut(id) {
             t.color = color;
@@ -335,15 +344,191 @@ async fn toggle_pip(app: AppHandle) -> Res<String> {
     }
 }
 
+fn check_color(color: &str) -> Res {
+    let ok = color.is_empty() || (color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit()));
+    if ok { Ok(()) } else { Err("bad color".into()) }
+}
+
+// ---------------------------------------------------------------- группы вкладок
+
+/// Изменить группы и показать результат. `views` — вкладки, чьи окна движка нужно закрыть.
+fn regroup(app: &AppHandle, f: impl FnOnce(&mut Browser) -> Vec<u32>) -> Res {
+    let (views, moved) = with(app, |b| {
+        let was = b.active;
+        let views = f(b);
+        b.save_session();
+        (views, b.active != was)
+    });
+    for id in views {
+        engine::destroy(app, id)?;
+    }
+    if moved {
+        sync_view(app)?;
+    }
+    emit_now(app);
+    Ok(())
+}
+
+/// Собрать вкладки в новую (`group` пуст) или существующую группу. Ответ — номер группы.
+#[tauri::command]
+async fn group_tabs(app: AppHandle, ids: Vec<u32>, group: Option<u32>, name: String, color: String) -> Res<u32> {
+    check_color(&color)?;
+    let mut made = None;
+    regroup(&app, |b| {
+        made = b.group_tabs(&ids, group, &name, &color);
+        Vec::new()
+    })?;
+    made.ok_or_else(|| "no tabs".into())
+}
+
+#[tauri::command]
+async fn ungroup_tab(app: AppHandle, id: u32) -> Res {
+    regroup(&app, |b| {
+        b.ungroup_tab(id);
+        Vec::new()
+    })
+}
+
+#[tauri::command]
+async fn edit_group(app: AppHandle, id: u32, name: String, color: String) -> Res {
+    check_color(&color)?;
+    regroup(&app, |b| {
+        b.edit_group(id, &name, &color);
+        Vec::new()
+    })
+}
+
+#[tauri::command]
+async fn collapse_group(app: AppHandle, id: u32, on: bool) -> Res {
+    regroup(&app, |b| {
+        b.collapse_group(id, on);
+        Vec::new()
+    })
+}
+
+#[tauri::command]
+async fn move_group(app: AppHandle, id: u32, to: usize) -> Res {
+    regroup(&app, |b| {
+        b.move_group(id, to);
+        Vec::new()
+    })
+}
+
+/// Закрыть группу вместе с вкладками (`close`) или только расформировать.
+#[tauri::command]
+async fn remove_group(app: AppHandle, id: u32, close: bool) -> Res {
+    regroup(&app, |b| {
+        if close {
+            return b.close_group(id);
+        }
+        b.dissolve_group(id);
+        Vec::new()
+    })
+}
+
+#[tauri::command]
+async fn new_tab_in_group(app: AppHandle, group: u32) -> Res {
+    open_tab_in(&app, None, false, group)
+}
+
+// ---------------------------------------------------------------- профили
+
+#[derive(serde::Serialize)]
+struct ProfileInfo {
+    #[serde(flatten)]
+    profile: spaces::Profile,
+    account: Option<account::Account>,
+    /// Сколько вкладок открыто (у профилей, которые в этом запуске не открывали, — 0).
+    tabs: usize,
+}
+
+#[tauri::command]
+async fn list_profiles(app: AppHandle) -> Vec<ProfileInfo> {
+    let list: Vec<_> = with(&app, |b| {
+        b.profiles.iter().map(|p| {
+            let tabs = if p.id == b.profile { b.tabs.len() } else { b.parked.get(&p.id).map(|s| s.tabs.len()).unwrap_or(0) };
+            (p.clone(), tabs)
+        }).collect()
+    });
+    list.into_iter().map(|(profile, tabs)| ProfileInfo { account: account::load(&app, &profile.id), profile, tabs }).collect()
+}
+
+/// Открыть профиль: его вкладки, закладки, история и входы на сайты.
+#[tauri::command]
+async fn switch_profile(app: AppHandle, id: String) -> Res {
+    if with(&app, |b| b.tor_mode) {
+        return Err("tor mode".into());
+    }
+    with(&app, |b| {
+        b.overlay = false;
+        b.switch_profile(&id);
+    });
+    sync_view(&app)?;
+    emit_now(&app);
+    Ok(())
+}
+
+/// Создать профиль и сразу открыть его.
+#[tauri::command]
+async fn new_profile(app: AppHandle, name: String, color: String) -> Res {
+    check_color(&color)?;
+    if !engine::profiles_supported(&app) {
+        return Err("unsupported".into());
+    }
+    if with(&app, |b| b.tor_mode) {
+        return Err("tor mode".into());
+    }
+    let id = with(&app, |b| b.add_profile(&name, &color));
+    switch_profile(app, id).await
+}
+
+#[tauri::command]
+async fn edit_profile(app: AppHandle, id: String, name: String, color: String) -> Res {
+    check_color(&color)?;
+    with(&app, |b| b.edit_profile(&id, &name, &color));
+    emit_now(&app);
+    Ok(())
+}
+
+/// Удалить профиль вместе с вкладками, закладками, историей и входами на сайты.
+#[tauri::command]
+async fn delete_profile(app: AppHandle, id: String) -> Res {
+    let views = with(&app, |b| {
+        b.overlay = false;
+        b.delete_profile(&id)
+    });
+    let Some(views) = views else { return Err("not found".into()) };
+    for v in views {
+        let _ = engine::destroy(&app, v);
+    }
+    sync_view(&app)?;
+    emit_now(&app);
+    // Хранилище движка освобождается не сразу после закрытия окон.
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        engine::forget_profile(&app, &id).await;
+    });
+    Ok(())
+}
+
 /// Обработка событий движка (вызывается из главного потока платформы).
 pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
     if let TabEvent::OpenInNewTab(url) = ev {
         // Ссылка из вкладки Tor открывается тоже во вкладке Tor.
-        let tor = with(app, |b| b.tab(id).map(|t| t.tor).unwrap_or(false));
+        // Из вкладки группы — в ту же группу. Android номер вкладки не сообщает: это открытая.
+        let (tor, group, here) = with(app, |b| {
+            let t = b.tab(if id == 0 { b.active } else { id });
+            let (tor, group) = t.map(|t| (t.tor, t.group)).unwrap_or((false, 0));
+            (tor, group, id == 0 || b.is_current(id))
+        });
+        if !here {
+            with(app, |b| b.add_parked_tab(id, url));
+            return;
+        }
         let app = app.clone();
         let _ = app.emit_to(engine::UI, "hidepanel", ());
         tauri::async_runtime::spawn(async move {
-            let _ = open_tab_ex(&app, Some(url), tor);
+            let _ = open_tab_in(&app, Some(url), tor, group);
         });
         return;
     }
@@ -354,6 +539,7 @@ pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
         _ => {}
     }
     let mut moved: Option<String> = None;
+    let loaded = matches!(ev, TabEvent::Finished(_));
     let snap = with(app, |b| {
         let tor_mode = b.tor_mode;
         let mut visit: Option<(String, String)> = None;
@@ -434,8 +620,9 @@ pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
                 TabEvent::OpenInNewTab(_) => unreachable!(),
             }
         }
-        // Вкладки Tor (и режим Tor) в историю не пишутся.
-        if b.is_tor(id) {
+        // Вкладки Tor (и режим Tor) в историю не пишутся; фоновые вкладки других профилей — тоже,
+        // иначе они попали бы в историю открытого.
+        if b.is_tor(id) || !b.is_current(id) {
             visit = None;
             retitle = None;
         }
@@ -452,6 +639,9 @@ pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
     if let Some(snap) = snap {
         emit(app, snap);
     }
+    if loaded {
+        account::look(app, id);
+    }
     // Адрес сменился без перезагрузки: в историю — через секунду, уже с новым заголовком.
     // Карты и ленты меняют адрес на каждое движение — такие промежуточные адреса не пишем.
     if let Some(url) = moved {
@@ -460,7 +650,7 @@ pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             with(&app, |b| {
                 let Some(t) = b.tab(id).filter(|t| t.url == url && !t.loading).cloned() else { return };
-                if !b.is_tor(id) {
+                if !b.is_tor(id) && b.is_current(id) {
                     b.record_visit(&t.url, &t.title);
                 }
                 b.save_session();
@@ -619,7 +809,7 @@ async fn go_home(app: AppHandle) -> Res {
         let id = b.active;
         let t = b.tab_mut(id)?;
         let had = t.has_view;
-        *t = core::Tab { id, tor: t.tor, pinned: t.pinned, color: std::mem::take(&mut t.color), muted: t.muted, ..Default::default() };
+        *t = core::Tab { id, tor: t.tor, pinned: t.pinned, color: std::mem::take(&mut t.color), group: t.group, muted: t.muted, ..Default::default() };
         b.save_session();
         had.then_some(id)
     });
@@ -680,6 +870,7 @@ async fn clear_history(app: AppHandle) -> Res {
 
 #[tauri::command]
 async fn clear_data(app: AppHandle) -> Res {
+    account::forget(&app, &with(&app, |b| b.profile.clone())); // вместе с cookie пропадает и вход
     engine::clear_data(&app)
 }
 
@@ -709,6 +900,9 @@ async fn remove_pin(app: AppHandle, url: String) -> Res {
 
 #[tauri::command]
 async fn set_settings(app: AppHandle, settings: Settings) -> Res {
+    if !settings.show_account && with(&app, |b| b.settings.show_account) {
+        account::forget_all(&app);
+    }
     let changed = with(&app, |b| {
         let changed = b.settings.filters_differ(&settings);
         adblock::configure(&settings);
@@ -719,8 +913,7 @@ async fn set_settings(app: AppHandle, settings: Settings) -> Res {
         // Фильтры и правила cookie задаются при создании вкладки — пересоздаём открытые.
         engine::configure(&app)?;
         let ids = with(&app, |b| {
-            b.tabs
-                .iter_mut()
+            b.all_tabs_mut()
                 .filter(|t| t.has_view)
                 .map(|t| {
                     t.has_view = false;
@@ -880,7 +1073,7 @@ async fn clear_downloads(app: AppHandle) {
 // ---------------------------------------------------------------- фон стартовой страницы
 
 fn image_file(app: &AppHandle, name: &str) -> std::path::PathBuf {
-    with(app, |b| b.dir().join(name))
+    with(app, |b| b.root().join(name))
 }
 
 fn save_image(file: std::path::PathBuf, data: String) -> Res {
@@ -950,7 +1143,7 @@ pub fn run() {
     let builder = builder.plugin(mobile::plugin());
     let result = builder
         .register_uri_scheme_protocol("wall", |ctx, req| {
-            let path = ctx.app_handle().try_state::<AppState>().map(|s| s.0.lock().unwrap_or_else(|e| e.into_inner()).dir().join("wallpaper.bin"));
+            let path = ctx.app_handle().try_state::<AppState>().map(|s| s.0.lock().unwrap_or_else(|e| e.into_inner()).root().join("wallpaper.bin"));
             wallpaper::serve(ctx, req, path)
         })
         .setup(|app| {
@@ -966,7 +1159,7 @@ pub fn run() {
                 }
             }
             adblock::configure(&browser.settings);
-            downloads::load(browser.dir());
+            downloads::load(browser.root());
             app.manage(AppState(Mutex::new(browser)));
             #[cfg(desktop)]
             desktop::setup(app.handle())?;
@@ -1004,6 +1197,20 @@ pub fn run() {
             clear_downloads,
             get_background,
             set_background,
+            group_tabs,
+            ungroup_tab,
+            edit_group,
+            collapse_group,
+            move_group,
+            remove_group,
+            new_tab_in_group,
+            list_profiles,
+            switch_profile,
+            new_profile,
+            edit_profile,
+            delete_profile,
+            account::get_account,
+            account::save_account,
             wallpaper::wallpaper_chunk,
             wallpaper::wallpaper_done,
             import_bookmarks,

@@ -55,6 +55,46 @@ fn browser_args(app: &AppHandle) -> &'static str {
 /// ставятся туда же и до интерфейса (а значит, до команд ядра) не дотягиваются.
 const UI_PROFILE: [u8; 16] = *b"ferrum-interface";
 
+/// Хранилище профиля Ferrum внутри той же папки данных: свои cookie, входы, расширения.
+/// Номер профиля — ровно 16 знаков, он и служит именем; у основного профиля имени нет.
+fn site_profile<R: tauri::Runtime>(b: WebviewBuilder<R>, profile: Option<String>) -> WebviewBuilder<R> {
+    match profile.and_then(|p| <[u8; 16]>::try_from(p.as_bytes()).ok()) {
+        Some(key) => b.profile_identifier(key),
+        None => b,
+    }
+}
+
+/// Хранилище открытого профиля — для окошек расширений и служебных представлений.
+fn current_profile(app: &AppHandle) -> Option<String> {
+    crate::with(app, |b| Some(b.profile.clone()).filter(|p| !p.is_empty()))
+}
+
+pub fn profiles_supported(_app: &AppHandle) -> bool {
+    true
+}
+
+/// Стереть хранилище удалённого профиля. Не вышло (ещё занято) — доделает уборка при запуске.
+pub async fn forget_profile(app: &AppHandle, id: &str) {
+    if let Ok(key) = <[u8; 16]>::try_from(id.as_bytes()) {
+        let _ = app.remove_profile(key).await;
+    }
+}
+
+/// При запуске: стереть хранилища профилей, которых больше нет.
+fn sweep_profiles(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let Ok(found) = app.fetch_profile_identifiers().await else { return };
+        let known: Vec<String> = crate::with(&app, |b| b.profiles.iter().map(|p| p.id.clone()).collect());
+        for key in found {
+            if key != UI_PROFILE && !known.iter().any(|k| k.as_bytes() == key) {
+                let _ = app.remove_profile(key).await;
+            }
+        }
+    });
+}
+
 /// Общее для всех представлений одного окружения WebView2: папка данных (FERRUM_PROFILE —
 /// своя для отдельного экземпляра), аргументы движка, расширения. Должно совпадать у всех.
 fn with_profile<R: tauri::Runtime>(b: WebviewBuilder<R>, app: &AppHandle) -> WebviewBuilder<R> {
@@ -100,7 +140,7 @@ fn tick(app: &AppHandle) {
     let now = Instant::now();
     let (suspend_after, discard_after) = limits();
     let (mut suspend, mut discard) = (Vec::new(), Vec::new());
-    let audible: Vec<u32> = crate::with(app, |b| b.tabs.iter().filter(|t| t.audible).map(|t| t.id).collect());
+    let audible = crate::with(app, |b| b.audible_ids());
     {
         let mut map = hidden();
         for (&id, (since, suspended)) in map.iter_mut() {
@@ -149,6 +189,7 @@ fn err(e: impl std::fmt::Display) -> String {
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     // Вкладки Tor ничего не хранят между запусками.
     let _ = std::fs::remove_dir_all(tor_profile(app));
+    sweep_profiles(app);
     let window = WindowBuilder::new(app, MAIN)
         .title("Ferrum")
         .inner_size(1280.0, 820.0)
@@ -322,7 +363,7 @@ pub fn create(app: &AppHandle, id: u32, url: &str, top: f64, bottom: f64, tor: O
     let blank = WebviewBuilder::new(label(id), WebviewUrl::External("about:blank".parse().unwrap()));
     let mut builder = match tor {
         Some(port) => blank.data_directory(tor_profile(app)).additional_browser_args(tor_args(app, port)),
-        None => with_profile(blank, app),
+        None => site_profile(with_profile(blank, app), crate::with(app, |b| b.engine_profile(id))),
     }
     .zoom_hotkeys_enabled(true);
     if !script.is_empty() {
@@ -645,6 +686,7 @@ mod webview2 {
                 (0x75, false, false) => "address",
                 (0x54, true, false) => "newtab",
                 (0x4E, true, true) => "newtortab",
+                (0x41, true, true) => "alltabs",
                 (0x57, true, false) => "closetab",
                 (0x4C, true, false) => "address",
                 (0x44, true, false) => "bookmark",
@@ -809,6 +851,21 @@ pub fn pip(app: &AppHandle, id: u32, tx: tokio::sync::oneshot::Sender<String>) -
     .map_err(err)
 }
 
+/// Значение выражения JS на странице вкладки, в виде JSON.
+pub async fn read_page(app: &AppHandle, id: u32, js: &'static str) -> Option<String> {
+    let wv = app.get_webview(&label(id))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    wv.with_webview(move |pw| {
+        let handler = webview2_com::ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
+            let _ = tx.send(json);
+            Ok(())
+        }));
+        let _ = unsafe { pw.controller().CoreWebView2().and_then(|c| c.ExecuteScript(&windows::core::HSTRING::from(js), &handler)) };
+    })
+    .ok()?;
+    tokio::time::timeout(Duration::from_secs(5), rx).await.ok()?.ok()
+}
+
 pub fn set_muted(app: &AppHandle, id: u32, muted: bool) -> Res {
     let wv = app.get_webview(&label(id)).ok_or("вкладка не найдена")?;
     wv.with_webview(move |pw| {
@@ -964,13 +1021,13 @@ pub fn clear_data(app: &AppHandle) -> Res {
 pub fn profile_view(app: &AppHandle) -> Res<(tauri::Webview, bool)> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let window = main_window(app)?;
-    if let Some((_, wv)) = tab_webviews(&window).find(|(id, _)| !orphaned(*id) && !crate::with(app, |b| b.is_tor(*id))) {
+    if let Some((_, wv)) = tab_webviews(&window).find(|(id, _)| !orphaned(*id) && crate::with(app, |b| b.is_current(*id) && !b.is_tor(*id))) {
         return Ok((wv, false));
     }
     let name = format!("helper-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let b = WebviewBuilder::new(name, WebviewUrl::External("about:blank".parse().unwrap())).focused(false);
     let wv = window
-        .add_child(with_profile(b, app), LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
+        .add_child(site_profile(with_profile(b, app), current_profile(app)), LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
         .map_err(err)?;
     wv.hide().map_err(err)?;
     Ok((wv, true))
@@ -1014,7 +1071,7 @@ pub fn open_popup(app: &AppHandle, url: &str) -> Res {
             NewWindowResponse::Deny
         });
     let wv = window
-        .add_child(with_profile(b, app), LogicalPosition::new(0.0, 0.0), LogicalSize::new(360.0, 480.0))
+        .add_child(site_profile(with_profile(b, app), current_profile(app)), LogicalPosition::new(0.0, 0.0), LogicalSize::new(360.0, 480.0))
         .map_err(err)?;
     place_popup(app, &wv, 360.0, 480.0)?;
     wv.with_webview(move |pw| {

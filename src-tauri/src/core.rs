@@ -2,7 +2,8 @@
 //! Ничего платформенного здесь нет — только данные и их сохранение на диск.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use crate::spaces::{dir_of, Group, Profile, Profiles, Space};
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,6 +37,9 @@ pub struct Tab {
     /// Цвет обводки вкладки (#rrggbb), пусто — без обводки.
     #[serde(default)]
     pub color: String,
+    /// Номер группы вкладок, 0 — вне групп.
+    #[serde(default)]
+    pub group: u32,
     /// Сейчас играет звук.
     #[serde(default, skip_deserializing)]
     pub audible: bool,
@@ -137,6 +141,8 @@ pub struct Settings {
     /// None — человек ничего не менял, список стандартный.
     pub show_apps: bool,
     pub apps: Option<Vec<AppLink>>,
+    /// Имя и аватарка аккаунта Google на стартовой странице (account.rs).
+    pub show_account: bool,
 }
 
 impl Default for Settings {
@@ -168,6 +174,7 @@ impl Default for Settings {
             pip_button: true,
             show_apps: true,
             apps: None,
+            show_account: true,
         }
     }
 }
@@ -186,6 +193,8 @@ impl Settings {
 struct Session {
     tabs: Vec<Tab>,
     active: u32,
+    #[serde(default)]
+    groups: Vec<Group>,
 }
 
 /// То, что получает интерфейс при каждом изменении.
@@ -200,12 +209,17 @@ pub struct Snapshot {
     pub platform: &'static str,
     /// Android: весь браузер ходит через Tor.
     pub tor_mode: bool,
+    pub groups: Vec<Group>,
+    pub profiles: Vec<Profile>,
+    /// Номер открытого профиля (пусто — основной).
+    pub profile: String,
 }
 
 pub struct Browser {
     pub tabs: Vec<Tab>,
     pub active: u32,
-    next_id: u32,
+    pub groups: Vec<Group>,
+    pub(crate) next_id: u32,
     pub bookmarks: Vec<Bookmark>,
     pub pins: Vec<Pin>,
     pub history: Vec<HistoryEntry>,
@@ -220,7 +234,13 @@ pub struct Browser {
     pub right: f64,
     /// Android: весь трафик через Tor (не сохраняется — после перезапуска выключен).
     pub tor_mode: bool,
-    dir: PathBuf,
+    pub profiles: Vec<Profile>,
+    pub profile: String,
+    /// Вкладки и данные остальных профилей, которые открывали в этом запуске.
+    pub(crate) parked: BTreeMap<String, Space>,
+    /// Папка браузера и папка открытого профиля (у основного они совпадают).
+    pub(crate) root: PathBuf,
+    pub(crate) dir: PathBuf,
 }
 
 fn now() -> u64 {
@@ -230,14 +250,14 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn load<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+pub(crate) fn load<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
     fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn save<T: Serialize>(path: &Path, value: &T) {
+pub(crate) fn save<T: Serialize>(path: &Path, value: &T) {
     if let Ok(json) = serde_json::to_string(value) {
         // Пишем во временный файл и переименовываем, чтобы не получить обрезанный JSON.
         let tmp = path.with_extension("tmp");
@@ -248,63 +268,96 @@ fn save<T: Serialize>(path: &Path, value: &T) {
 }
 
 impl Browser {
-    pub fn load(dir: PathBuf) -> Self {
-        let _ = fs::create_dir_all(&dir);
-        let settings: Settings = load(&dir.join("settings.json"));
-        let bookmarks: Vec<Bookmark> = load(&dir.join("bookmarks.json"));
-        let pins: Vec<Pin> = load(&dir.join("pins.json"));
-        let history: Vec<HistoryEntry> = if settings.save_history {
-            load(&dir.join("history.json"))
-        } else {
-            Vec::new()
-        };
-        // Закреплённые вкладки возвращаются всегда, остальные — если включено восстановление.
-        let mut session: Session = load(&dir.join("session.json"));
-        session.tabs.retain(|t| !t.tor && (settings.restore_tabs || t.pinned));
-
+    pub fn load(root: PathBuf) -> Self {
+        let _ = fs::create_dir_all(&root);
+        let p = Profiles::read(&root);
         let mut b = Self {
             tabs: Vec::new(),
             active: 0,
+            groups: Vec::new(),
             next_id: 1,
-            bookmarks,
-            pins,
-            history,
-            settings,
+            bookmarks: Vec::new(),
+            pins: Vec::new(),
+            history: Vec::new(),
+            settings: load(&root.join("settings.json")),
             overlay: false,
             top: 0.0,
             bottom: 0.0,
             left: 0.0,
             right: 0.0,
             tor_mode: false,
-            dir,
+            profiles: p.list,
+            dir: dir_of(&root, &p.current),
+            profile: p.current,
+            parked: BTreeMap::new(),
+            root,
         };
-        // Номера при запуске раздаются заново — запоминаем, какая вкладка была открыта.
-        let mut active = None;
+        let _ = fs::create_dir_all(&b.dir);
+        let space = b.read_space();
+        b.put_space(space);
+        b
+    }
+
+    /// Читает с диска данные открытого профиля.
+    pub(crate) fn read_space(&mut self) -> Space {
+        let dir = &self.dir;
+        let mut out = Space {
+            bookmarks: load(&dir.join("bookmarks.json")),
+            pins: load(&dir.join("pins.json")),
+            history: if self.settings.save_history { load(&dir.join("history.json")) } else { Vec::new() },
+            ..Default::default()
+        };
+        // Закреплённые вкладки возвращаются всегда, остальные — если включено восстановление.
+        let mut session: Session = load(&dir.join("session.json"));
+        session.tabs.retain(|t| !t.tor && (self.settings.restore_tabs || t.pinned));
+        // Номера при запуске раздаются заново — запоминаем, какая вкладка была открыта
+        // и какая группа под каким номером теперь.
+        let mut renumber: BTreeMap<u32, u32> = BTreeMap::new();
+        for mut g in session.groups {
+            renumber.insert(g.id, self.next_id);
+            g.id = self.next_id;
+            self.next_id += 1;
+            out.groups.push(g);
+        }
         for mut t in session.tabs {
             if t.id == session.active {
-                active = Some(b.next_id);
+                out.active = self.next_id;
             }
-            t.id = b.next_id;
-            b.next_id += 1;
+            t.id = self.next_id;
+            self.next_id += 1;
+            t.group = renumber.get(&t.group).copied().unwrap_or(0);
             t.loading = false;
             t.progress = 0;
             t.has_view = false;
             t.audible = false;
-            b.tabs.push(t);
+            out.tabs.push(t);
         }
-        b.tabs.sort_by_key(|t| !t.pinned);
-        b.active = active
-            .or_else(|| b.tabs.last().map(|t| t.id))
-            .unwrap_or(0);
-        if b.tabs.is_empty() {
-            b.add_tab(String::new());
-        }
-        b
+        out
     }
 
-    /// Папка данных браузера.
+    /// Делает данные профиля текущими.
+    pub(crate) fn put_space(&mut self, s: Space) {
+        (self.tabs, self.active, self.groups) = (s.tabs, s.active, s.groups);
+        (self.bookmarks, self.pins, self.history) = (s.bookmarks, s.pins, s.history);
+        self.tabs.sort_by_key(|t| !t.pinned);
+        self.tidy_groups();
+        if !self.is_current(self.active) {
+            self.active = self.tabs.last().map(|t| t.id).unwrap_or(0);
+        }
+        if self.tabs.is_empty() {
+            self.add_tab(String::new());
+        }
+        self.reveal(self.active);
+    }
+
+    /// Папка открытого профиля: вкладки, закладки, история, расширения, аккаунт.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Общая папка браузера: настройки, загрузки, обои, Tor.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -316,6 +369,9 @@ impl Browser {
             settings: self.settings.clone(),
             platform: if cfg!(target_os = "android") { "android" } else { "desktop" },
             tor_mode: self.tor_mode,
+            groups: self.groups.clone(),
+            profiles: self.profiles.clone(),
+            profile: self.profile.clone(),
         }
     }
 
@@ -324,12 +380,13 @@ impl Browser {
         self.tor_mode || self.tab(id).map(|t| t.tor).unwrap_or(false)
     }
 
+    /// Вкладка любого профиля: события движка приходят и от тех, что ждут в стороне.
     pub fn tab(&self, id: u32) -> Option<&Tab> {
-        self.tabs.iter().find(|t| t.id == id)
+        self.tabs.iter().chain(self.parked.values().flat_map(|s| s.tabs.iter())).find(|t| t.id == id)
     }
 
     pub fn tab_mut(&mut self, id: u32) -> Option<&mut Tab> {
-        self.tabs.iter_mut().find(|t| t.id == id)
+        self.all_tabs_mut().find(|t| t.id == id)
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -403,31 +460,46 @@ impl Browser {
         t.pinned = on;
         let pinned = self.tabs.iter().filter(|t| t.pinned).count();
         self.tabs.insert(pinned, t);
+        self.tidy_groups();
     }
 
     /// Перетаскивание: вкладка встаёт на место `to` (индекс в итоговом списке).
-    /// Закреплённые и обычные не перемешиваются.
-    pub fn move_tab(&mut self, id: u32, to: usize) {
+    /// Закреплённые и обычные не перемешиваются. `group` — в какую группу попала (0 — ни в какую).
+    pub fn move_tab(&mut self, id: u32, to: usize, group: u32) {
         let Some(idx) = self.tabs.iter().position(|t| t.id == id) else { return };
-        let t = self.tabs.remove(idx);
+        let mut t = self.tabs.remove(idx);
+        t.group = group;
         let pinned = self.tabs.iter().filter(|t| t.pinned).count();
         let to = if t.pinned { to.min(pinned) } else { to.clamp(pinned, self.tabs.len()) };
         self.tabs.insert(to, t);
+        self.tidy_groups();
     }
 
     /// Убирает вкладку и возвращает id новой активной (если активная поменялась).
     pub fn remove_tab(&mut self, id: u32) -> Option<u32> {
-        let idx = self.tabs.iter().position(|t| t.id == id)?;
-        self.tabs.remove(idx);
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            for s in self.parked.values_mut() {
+                s.tabs.retain(|t| t.id != id);
+            }
+            return None;
+        };
+        let group = self.tabs.remove(idx).group;
         if self.tabs.is_empty() {
+            self.groups.clear();
             self.add_tab(String::new());
             return Some(self.active);
         }
         if self.active == id {
-            let next = self.tabs[idx.min(self.tabs.len() - 1)].id;
+            // Сначала соседка по группе, потом просто следующая.
+            let near = [Some(idx), idx.checked_sub(1)];
+            let mate = near.iter().flatten().find(|i| group != 0 && self.tabs.get(**i).is_some_and(|t| t.group == group));
+            let next = self.tabs[mate.copied().unwrap_or(idx.min(self.tabs.len() - 1))].id;
             self.active = next;
+            self.tidy_groups();
+            self.reveal(next);
             return Some(next);
         }
+        self.tidy_groups();
         None
     }
 
@@ -587,9 +659,9 @@ impl Browser {
     pub fn set_settings(&mut self, s: Settings) {
         self.settings = s;
         if !self.settings.save_history {
-            self.clear_history();
+            self.forget_history();
         }
-        save(&self.dir.join("settings.json"), &self.settings);
+        save(&self.root.join("settings.json"), &self.settings);
         self.save_session();
     }
 
@@ -610,6 +682,7 @@ impl Browser {
                 })
                 .collect(),
             active: self.active,
+            groups: self.groups.clone(),
         };
         save(&self.dir.join("session.json"), &session);
     }
