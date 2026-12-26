@@ -201,6 +201,9 @@ struct Session {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    /// Растёт с каждым снимком. Снимки из разных потоков доходят до интерфейса не по порядку:
+    /// без номера старый «страница грузится» ложился поверх нового «загрузилась».
+    pub rev: u64,
     pub tabs: Vec<Tab>,
     pub active: u32,
     pub bookmarks: Vec<Bookmark>,
@@ -361,7 +364,10 @@ impl Browser {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Snapshot {
+            // Состояние под блокировкой, поэтому номера идут в том же порядке, что и изменения.
+            rev: REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             tabs: self.tabs.clone(),
             active: self.active,
             bookmarks: self.bookmarks.clone(),
@@ -793,6 +799,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ferrum-test-{}", std::process::id()));
         let mut b = Browser::load(dir.clone());
         assert_eq!(b.tabs.len(), 1);
+        let first = b.snapshot().rev;
+        assert!(b.snapshot().rev > first, "снимок без порядка: старый ляжет поверх нового");
         let first = b.active;
         let second = b.add_tab("https://example.com/".into());
         assert_eq!(b.active, second);

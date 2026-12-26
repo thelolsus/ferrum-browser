@@ -56,3 +56,8 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# wry с маленькой правкой: «мёртвую» страницу WebView2 пересоздаём, а не ждём вечно
+# (vendor/wry/src/webview2/mod.rs, пометки «Ferrum:»). Обновляя Tauri, перенести правку на новую версию.
+[patch.crates-io]
+wry = { path = "vendor/wry" }

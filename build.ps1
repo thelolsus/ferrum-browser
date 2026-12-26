@@ -53,12 +53,13 @@ if ($Windows) {
     # Переносная версия: exe работает только вместе с WebView2Loader.dll рядом.
     $portable = Join-Path $dist 'Ferrum-portable'
     New-Item -ItemType Directory -Force $portable | Out-Null
-    Copy-Item "$out\Ferrum.exe", "$out\WebView2Loader.dll" $portable -Force
+    # Файл занят запущенным Ferrum — остановиться: иначе в архив молча попадёт прошлая версия.
+    Copy-Item "$out\Ferrum.exe", "$out\WebView2Loader.dll" $portable -Force -ErrorAction Stop
     Remove-Item "$dist\Ferrum.exe" -ErrorAction SilentlyContinue
     # Один архив, чтобы exe и DLL не разошлись по разным папкам.
-    Compress-Archive -Path "$portable\*" -DestinationPath "$dist\Ferrum-$version-portable.zip" -Force
+    Compress-Archive -Path "$portable\*" -DestinationPath "$dist\Ferrum-$version-portable.zip" -Force -ErrorAction Stop
     $setup = Get-ChildItem "$out\bundle\nsis\*.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
-    if ($setup) { Copy-Item $setup.FullName "$dist\Ferrum-$version-setup.exe" -Force }
+    if ($setup) { Copy-Item $setup.FullName "$dist\Ferrum-$version-setup.exe" -Force -ErrorAction Stop }
     Write-Output "Windows готово: $dist"
 }
 
@@ -143,6 +144,6 @@ if ($Android) {
     $mode = if ($DebugBuild) { 'debug' } else { 'release' }
     $apk = Get-ChildItem "$gen\app\build\outputs\apk" -Recurse -Filter "*$mode*.apk" | Sort-Object LastWriteTime | Select-Object -Last 1
     if (-not $apk) { throw 'APK не найден' }
-    Copy-Item $apk.FullName "$dist\Ferrum-$version.apk" -Force
+    Copy-Item $apk.FullName "$dist\Ferrum-$version.apk" -Force -ErrorAction Stop
     Write-Output "Android готово: $dist\Ferrum-$version.apk"
 }

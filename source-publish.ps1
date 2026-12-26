@@ -48,7 +48,7 @@ $me = & $gh api user | ConvertFrom-Json
 $author = @{ name = $me.login; email = "$($me.id)+$($me.login)@users.noreply.github.com" }
 if (-not $Message) { $Message = "Ferrum $version — source" }
 $commit = Invoke-Gh POST 'git/commits' @{
-    message = "$Message`n`nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+    message = "$Message`n`nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
     tree = $tree.sha; parents = @($head); author = $author; committer = $author
 }
 Invoke-Gh PATCH 'git/refs/heads/main' @{ sha = $commit.sha; force = $false } | Out-Null

@@ -31,7 +31,7 @@ $tree = Invoke-Gh POST 'git/trees' @{ tree = $entries }
 $parents = @()
 $cur = & $gh api "repos/$Repo/git/ref/heads/gh-pages" --jq .object.sha 2>$null
 if ($LASTEXITCODE -eq 0 -and $cur) { $parents = @($cur) }
-$msg = "Site`n`nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+$msg = "Site`n`nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 $commit = Invoke-Gh POST 'git/commits' @{ message = $msg; tree = $tree.sha; parents = $parents }
 if ($parents.Count) { Invoke-Gh PATCH 'git/refs/heads/gh-pages' @{ sha = $commit.sha; force = $false } | Out-Null }
 else { Invoke-Gh POST 'git/refs' @{ ref = 'refs/heads/gh-pages'; sha = $commit.sha } | Out-Null }

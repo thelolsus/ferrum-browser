@@ -1540,7 +1540,8 @@ async function start() {
   setLang('auto');
   applyStaticText();
   wire();
-  await listen('state', (e) => { S = e.payload; render(); });
+  // Снимки могут прийти не по порядку: устаревший пропускаем.
+  await listen('state', (e) => { if (e.payload.rev < S.rev) return; S = e.payload; render(); });
   await listen('back', onBack);
   await listen('shortcut', (e) => runShortcut(e.payload));
   await listen('window', (e) => onWindowState(e.payload));
@@ -1551,7 +1552,7 @@ async function start() {
   await listen('hidepanel', hidePanel); // ядро само открыло вкладку (ссылка из другой программы)
   TOR = (await invoke('tor_status').catch(() => null)) || TOR;
   const snap = await call('init', { top: measure().top, bottom: 0 });
-  if (snap) S = snap;
+  if (snap && !(snap.rev < S.rev)) S = snap;
   if (S.settings && S.settings.background === 'image') BGIMG = (await invoke('get_background').catch(() => '')) || '';
   await checkDesk();
   // Обои сменили, пока Ferrum был в стороне, — подхватываем, когда к нему вернулись.

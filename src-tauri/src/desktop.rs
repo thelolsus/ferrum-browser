@@ -168,8 +168,10 @@ fn tick(app: &AppHandle) {
             });
         }
     }
-    for id in discard {
-        crate::discard_tab(app, id);
+    if !discard.is_empty() {
+        // Не здесь: очередь к страницам в главном потоке ждать нельзя (см. crate::views).
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || discard.into_iter().for_each(|id| crate::discard_tab(&app, id)));
     }
 }
 
@@ -879,9 +881,22 @@ pub fn pip(app: &AppHandle, id: u32, tx: tokio::sync::oneshot::Sender<String>) -
 pub async fn hidden_read(app: &AppHandle, profile: &str, url: &str, js: &'static str, login: bool) -> Option<String> {
     let url: tauri::Url = url.parse().ok()?;
     let window = main_window(app).ok()?;
+    // Есть открытая вкладка этого профиля — спросим у неё, скрытая страница может и не понадобиться.
+    if login {
+        let same = |id: u32| crate::with(app, |b| !b.is_tor(id) && b.engine_profile(id).unwrap_or_default() == profile);
+        let tab = tab_webviews(&window).find(|(id, _)| !orphaned(*id) && same(*id));
+        if let Some((_, tab)) = tab {
+            if !signed_in(&tab).await {
+                return None;
+            }
+        }
+    }
     let b = WebviewBuilder::new(helper_label(), WebviewUrl::External("about:blank".parse().unwrap())).focused(false);
     let b = site_profile(with_profile(b, app), Some(profile.to_string()).filter(|p| !p.is_empty()));
-    let wv = window.add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).ok()?;
+    let wv = {
+        let _turn = crate::views();
+        window.add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).ok()?
+    };
     let _ = wv.hide();
     let out = async {
         if login && !signed_in(&wv).await {
@@ -899,6 +914,7 @@ pub async fn hidden_read(app: &AppHandle, profile: &str, url: &str, js: &'static
         None
     }
     .await;
+    let _turn = crate::views();
     let _ = wv.close();
     out
 }
@@ -1093,6 +1109,16 @@ pub fn profile_view(app: &AppHandle) -> Res<(tauri::Webview, bool)> {
         return Ok((wv, false));
     }
     let b = WebviewBuilder::new(helper_label(), WebviewUrl::External("about:blank".parse().unwrap())).focused(false);
+    // Расширение открыло страницу (приветствие, вход) — ей место во вкладке, а не в отдельном окне.
+    let a = app.clone();
+    let b = b.on_new_window(move |url, _| {
+        let app = a.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::open_tab(&app, Some(url.to_string()));
+        });
+        NewWindowResponse::Deny
+    });
+    let _turn = crate::views();
     let wv = window
         .add_child(site_profile(with_profile(b, app), current_profile(app)), LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
         .map_err(err)?;
@@ -1137,6 +1163,7 @@ pub fn open_popup(app: &AppHandle, url: &str) -> Res {
             });
             NewWindowResponse::Deny
         });
+    let _turn = crate::views();
     let wv = window
         .add_child(site_profile(with_profile(b, app), current_profile(app)), LogicalPosition::new(0.0, 0.0), LogicalSize::new(360.0, 480.0))
         .map_err(err)?;

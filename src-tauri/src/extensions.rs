@@ -240,9 +240,16 @@ fn lang(app: &AppHandle) -> String {
 
 // ---------------------------------------------------------------- профиль WebView2
 
+/// Сколько живёт служебная страница после установки или включения расширения. Оно в это время
+/// запускается и открывает свою приветственную страницу; закрыть профилю единственную страницу
+/// под ним — и движок до перезапуска не загрузит в этом профиле ни одного сайта.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Выполняет действие с профилем сайтов в главном потоке и ждёт ответа движка.
+/// `starts` — действие запускает расширение (см. SETTLE).
 async fn on_profile<T: Send + 'static>(
     app: &AppHandle,
+    starts: bool,
     f: impl FnOnce(ICoreWebView2Profile7, oneshot::Sender<Res<T>>) -> windows::core::Result<()> + Send + 'static,
 ) -> Res<T> {
     let (wv, temporary) = desktop::profile_view(app)?;
@@ -253,7 +260,12 @@ async fn on_profile<T: Send + 'static>(
     .map_err(|e| e.to_string())?;
     let r = tokio::time::timeout(std::time::Duration::from_secs(20), rx).await;
     if temporary {
-        let _ = wv.close();
+        tauri::async_runtime::spawn(async move {
+            if starts {
+                tokio::time::sleep(SETTLE).await;
+            }
+            let _ = wv.close();
+        });
     }
     r.map_err(|_| "timeout".to_string())?.map_err(|_| "unsupported".to_string())?
 }
@@ -266,7 +278,7 @@ unsafe fn ext_id(e: &ICoreWebView2BrowserExtension) -> windows::core::Result<Str
 
 /// Все расширения профиля: номер и включено ли.
 async fn installed(app: &AppHandle) -> Res<BTreeMap<String, bool>> {
-    on_profile(app, |p, tx| unsafe {
+    on_profile(app, false, |p, tx| unsafe {
         p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |r, list| {
             let mut out = BTreeMap::new();
             if let (Ok(()), Some(l)) = (&r, list) {
@@ -292,7 +304,7 @@ async fn with_ext(
     id: String,
     f: impl FnOnce(&ICoreWebView2BrowserExtension, oneshot::Sender<Res>) -> windows::core::Result<()> + Send + 'static,
 ) -> Res {
-    on_profile(app, move |p, tx| unsafe {
+    on_profile(app, true, move |p, tx| unsafe {
         p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, list| {
             if let Some(l) = list {
                 let mut n = 0;
@@ -313,7 +325,7 @@ async fn with_ext(
 
 async fn add(app: &AppHandle, dir: &Path) -> Res<String> {
     let path = HSTRING::from(dir.as_os_str());
-    on_profile(app, move |p, tx| unsafe {
+    on_profile(app, true, move |p, tx| unsafe {
         p.AddBrowserExtension(
             &path,
             &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |r, e| {

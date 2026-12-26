@@ -81,8 +81,22 @@ fn emit_now(app: &AppHandle) {
     emit(app, snap);
 }
 
+/// Страницы вкладок создаём, показываем и закрываем строго по одной: команды интерфейса идут
+/// в разных потоках, и две сразу, увидев «страницы ещё нет», обе её создавали.
+/// В главном потоке не брать: создание страницы само ждёт главный поток.
+static VIEWS: Mutex<()> = Mutex::new(());
+
+pub(crate) fn views() -> std::sync::MutexGuard<'static, ()> {
+    VIEWS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Показывает нужное: страницу активной вкладки или интерфейс под ней.
 fn sync_view(app: &AppHandle) -> Res {
+    sync_view_locked(app, &views())
+}
+
+/// То же, когда очередь уже занята вызывающим: состояние и страница меняются вместе.
+fn sync_view_locked(app: &AppHandle, _turn: &std::sync::MutexGuard<'static, ()>) -> Res {
     let (active, url, has_view, visible, top, bottom, tor, muted) = with(app, |b| {
         let t = b.active_tab().cloned().unwrap_or_default();
         (b.active, t.url, t.has_view, b.content_visible(), b.top, b.bottom, t.tor, t.muted)
@@ -104,6 +118,7 @@ fn sync_view(app: &AppHandle) -> Res {
 /// заново, когда вкладку откроют.
 #[cfg(desktop)]
 pub(crate) fn discard_tab(app: &AppHandle, id: u32) {
+    let turn = views();
     let ok = with(app, |b| {
         if b.active == id {
             return false;
@@ -119,6 +134,7 @@ pub(crate) fn discard_tab(app: &AppHandle, id: u32) {
     });
     if ok {
         let _ = engine::destroy(app, id);
+        drop(turn);
         emit_now(app);
     }
 }
@@ -353,6 +369,7 @@ fn check_color(color: &str) -> Res {
 
 /// Изменить группы и показать результат. `views` — вкладки, чьи окна движка нужно закрыть.
 fn regroup(app: &AppHandle, f: impl FnOnce(&mut Browser) -> Vec<u32>) -> Res {
+    let turn = views();
     let (views, moved) = with(app, |b| {
         let was = b.active;
         let views = f(b);
@@ -363,7 +380,7 @@ fn regroup(app: &AppHandle, f: impl FnOnce(&mut Browser) -> Vec<u32>) -> Res {
         engine::destroy(app, id)?;
     }
     if moved {
-        sync_view(app)?;
+        sync_view_locked(app, &turn)?;
     }
     emit_now(app);
     Ok(())
@@ -494,6 +511,7 @@ async fn edit_profile(app: AppHandle, id: String, name: String, color: String) -
 /// Удалить профиль вместе с вкладками, закладками, историей и входами на сайты.
 #[tauri::command]
 async fn delete_profile(app: AppHandle, id: String) -> Res {
+    let turn = views();
     let views = with(&app, |b| {
         b.overlay = false;
         b.delete_profile(&id)
@@ -502,7 +520,7 @@ async fn delete_profile(app: AppHandle, id: String) -> Res {
     for v in views {
         let _ = engine::destroy(&app, v);
     }
-    sync_view(&app)?;
+    sync_view_locked(&app, &turn)?;
     emit_now(&app);
     // Хранилище движка освобождается не сразу после закрытия окон.
     tauri::async_runtime::spawn(async move {
@@ -709,6 +727,7 @@ async fn close_tab(app: AppHandle, id: u32) -> Res {
         emit_now(&app);
         return Ok(());
     }
+    let turn = views();
     let (had_view, new_active) = with(&app, |b| {
         let had = b.tab(id).map(|t| t.has_view).unwrap_or(false);
         let next = b.remove_tab(id);
@@ -719,7 +738,7 @@ async fn close_tab(app: AppHandle, id: u32) -> Res {
         engine::destroy(&app, id)?;
     }
     if new_active.is_some() {
-        sync_view(&app)?;
+        sync_view_locked(&app, &turn)?;
     }
     emit_now(&app);
     Ok(())
@@ -733,6 +752,7 @@ async fn activate_tab(app: AppHandle, id: u32) -> Res {
 
 #[tauri::command]
 async fn navigate(app: AppHandle, input: String) -> Res {
+    let turn = views();
     let plan = with(&app, |b| {
         let url = core::resolve_input(&input)?;
         b.overlay = false;
@@ -752,7 +772,7 @@ async fn navigate(app: AppHandle, input: String) -> Res {
     if has_view {
         engine::navigate(&app, id, &url)?;
     }
-    sync_view(&app)?;
+    sync_view_locked(&app, &turn)?;
     emit_now(&app);
     engine::focus(&app, id);
     Ok(())
@@ -806,6 +826,7 @@ async fn stop(app: AppHandle) -> Res {
 /// Возвращает активную вкладку на стартовую страницу.
 #[tauri::command]
 async fn go_home(app: AppHandle) -> Res {
+    let turn = views();
     let id = with(&app, |b| {
         b.overlay = false;
         let id = b.active;
@@ -818,7 +839,7 @@ async fn go_home(app: AppHandle) -> Res {
     if let Some(id) = id {
         engine::destroy(&app, id)?;
     }
-    sync_view(&app)?;
+    sync_view_locked(&app, &turn)?;
     emit_now(&app);
     Ok(())
 }
@@ -918,6 +939,7 @@ async fn set_settings(app: AppHandle, settings: Settings) -> Res {
     if changed {
         // Фильтры и правила cookie задаются при создании вкладки — пересоздаём открытые.
         engine::configure(&app)?;
+        let turn = views();
         let ids = with(&app, |b| {
             b.all_tabs_mut()
                 .filter(|t| t.has_view)
@@ -930,7 +952,7 @@ async fn set_settings(app: AppHandle, settings: Settings) -> Res {
         for id in ids {
             engine::destroy(&app, id)?;
         }
-        sync_view(&app)?;
+        sync_view_locked(&app, &turn)?;
     }
     emit_now(&app);
     Ok(())
