@@ -16,9 +16,9 @@
 
 | Файл | Для чого |
 |---|---|
-| `Ferrum-0.8.2-setup.exe` | Windows 10/11 — інсталятор (без прав адміністратора) |
-| `Ferrum-0.8.2-portable.zip` | Windows без встановлення: розпакувати **всю** папку й запустити `Ferrum.exe` |
-| `Ferrum-0.8.2.apk` | Android 7+ |
+| `Ferrum-0.8.3-setup.exe` | Windows 10/11 — інсталятор (без прав адміністратора) |
+| `Ferrum-0.8.3-portable.zip` | Windows без встановлення: розпакувати **всю** папку й запустити `Ferrum.exe` |
+| `Ferrum-0.8.3.apk` | Android 7+ |
 
 ## Що вміє
 
