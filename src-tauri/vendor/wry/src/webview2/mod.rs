@@ -157,16 +157,30 @@ impl InnerWebView {
         pl_attrs.profile_name.as_deref(),
       )
     };
-    let mut controller = create()?;
-    // Ferrum: now and then WebView2 hands out a controller whose page never answers anything.
-    // Waiting for it below would block the main thread for good, so replace such a page.
-    for seconds in [2, 4, 8] {
+    // Ferrum: now and then WebView2 hands out a controller whose page never answers anything, or
+    // no controller at all. Waiting for it would block the main thread for good, so replace such
+    // a page; when none of them answers, report an error instead of going on with a dead one.
+    // The dead ones are closed only afterwards: closing the only page of a profile while its
+    // extensions are starting hangs the storage service of the engine.
+    let mut alive = None;
+    let mut dead = Vec::new();
+    for seconds in [2, 4, 8, 12] {
+      let Some(controller) = create()? else { continue };
       if Self::is_alive(&controller, Duration::from_secs(seconds)) {
+        alive = Some(controller);
         break;
       }
-      let _ = unsafe { controller.Close() };
-      controller = create()?;
+      trace(&format!("page {id}: no answer in {seconds} s, replacing it"));
+      dead.push(controller);
     }
+    for controller in dead {
+      let _ = unsafe { controller.Close() };
+    }
+    let Some(controller) = alive else {
+      trace(&format!("page {id}: given up"));
+      let _ = unsafe { DestroyWindow(hwnd) };
+      return Err(windows::core::Error::from(E_UNEXPECTED).into());
+    };
     let webview = Self::init_webview(
       parent,
       hwnd,
@@ -432,7 +446,7 @@ impl InnerWebView {
     incognito: bool,
     background_color: Option<(u8, u8, u8, u8)>,
     profile_name: Option<&str>,
-  ) -> Result<ICoreWebView2Controller> {
+  ) -> Result<Option<ICoreWebView2Controller>> {
     let (tx, rx) = mpsc::channel();
 
     // we don't use CreateCoreWebView2ControllerCompletedHandler::wait_for_async
@@ -444,8 +458,11 @@ impl InnerWebView {
           error_code?;
           controller.ok_or_else(|| windows::core::Error::from(E_POINTER).into())
         })();
-        tx.send(result)
-          .map_err(|_| windows::core::Error::from(E_UNEXPECTED))
+        // Ferrum: nobody waits any more, so do not leave the late page behind.
+        if let Err(mpsc::SendError(Ok(late))) = tx.send(result) {
+          let _ = unsafe { late.Close() };
+        }
+        Ok(())
       },
     ));
 
@@ -480,7 +497,14 @@ impl InnerWebView {
       }
     }
 
-    webview2_com::wait_with_pump(rx)?
+    // Ferrum: upstream waits here without a limit. `None` means no controller in time.
+    match pump_until(&rx, Duration::from_secs(20)) {
+      Some(result) => result.map(Some),
+      None => {
+        trace("no controller in 20 s");
+        Ok(None)
+      }
+    }
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -1483,7 +1507,10 @@ impl InnerWebView {
     // Ferrum: upstream waits here without a limit; an unanswered call would hang the program.
     match pump_until(&rx, Duration::from_secs(5)) {
       Some(result) => result.map_err(Into::into),
-      None => Ok(()),
+      None => {
+        trace("no answer to AddScriptToExecuteOnDocumentCreated in 5 s");
+        Ok(())
+      }
     }
   }
 
@@ -2104,6 +2131,15 @@ fn is_windows_7() -> bool {
   let v = windows_version::OsVersion::current();
   // windows 7 is 6.1
   v.major == 6 && v.minor == 1
+}
+
+/// Ferrum: for tests, a line in the file named by `FERRUM_LOG`.
+fn trace(text: &str) {
+  use std::io::Write;
+  let Some(path) = std::env::var_os("FERRUM_LOG") else { return };
+  if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    let _ = writeln!(file, "wry {text}");
+  }
 }
 
 /// Ferrum: `webview2_com::wait_with_pump` with a time limit. `None` means no answer in time.

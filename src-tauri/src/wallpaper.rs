@@ -77,6 +77,11 @@ pub async fn desktop_wallpaper() -> Option<String> {
 /// Ответ схемы `wall`. Только интерфейсу: сайтам во вкладках обои не показываем.
 pub fn serve<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: http::Request<Vec<u8>>, path: Option<PathBuf>) -> http::Response<Vec<u8>> {
     let fail = |code: u16| http::Response::builder().status(code).body(Vec::new()).unwrap_or_default();
+    // Пустая страница, на которой сторож проверяет хранилище движка (desktop::storage_alive).
+    if req.uri().path() == "/probe" && ctx.webview_label().starts_with("helper-") {
+        let page = http::Response::builder().header("Content-Type", "text/html").header("Cache-Control", "no-store");
+        return page.body(b"<!doctype html>".to_vec()).unwrap_or_default();
+    }
     if ctx.webview_label() != engine::UI {
         return fail(403);
     }

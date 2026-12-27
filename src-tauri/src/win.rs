@@ -52,6 +52,70 @@ fn message(text: &str, flags: u32) -> i32 {
     unsafe { MessageBoxW(null_mut(), t.as_ptr(), c.as_ptr(), flags) }
 }
 
+/// Завершить службу движка: процесс, запущенный браузерным процессом `browser`, у которого
+/// в командной строке есть `kind`. Движок сразу запускает её заново. Ответ — сколько завершено.
+pub fn stop_engine_service(browser: u32, kind: &str) -> usize {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
+    let mut stopped = 0;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return 0;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snap, &mut e) != 0;
+        while more {
+            if e.th32ParentProcessID == browser {
+                let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, e.th32ProcessID);
+                if !p.is_null() {
+                    if command_line(p).contains(kind) && TerminateProcess(p, 1) != 0 {
+                        stopped += 1;
+                    }
+                    CloseHandle(p);
+                }
+            }
+            more = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    stopped
+}
+
+/// Командная строка процесса (пусто — не узнать).
+unsafe fn command_line(process: windows_sys::Win32::Foundation::HANDLE) -> String {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+    // Ответ — UNICODE_STRING и следом сам текст; u64 — ради выравнивания.
+    let mut buf = vec![0u64; 9000];
+    let mut len = 0u32;
+    let status = NtQueryInformationProcess(process, ProcessCommandLineInformation, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut len);
+    if status < 0 {
+        return String::new();
+    }
+    let s = &*buf.as_ptr().cast::<windows_sys::Win32::Foundation::UNICODE_STRING>();
+    if s.Buffer.is_null() {
+        return String::new();
+    }
+    String::from_utf16_lossy(std::slice::from_raw_parts(s.Buffer, s.Length as usize / 2))
+}
+
+/// Строчка в журнал сбоев движка (engine.log в папке данных): только время и что случилось,
+/// без адресов. Нужен, чтобы разобраться, если сбой повторится.
+pub fn note(app: &tauri::AppHandle, text: &str) {
+    use std::io::Write;
+    let file = crate::with(app, |b| b.root().join("engine.log"));
+    let fresh = std::fs::metadata(&file).map(|m| m.len() > 64 * 1024).unwrap_or(true);
+    let f = std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(file);
+    if let Ok(mut f) = f {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(f, "{at} {} {text}", env!("CARGO_PKG_VERSION"));
+    }
+}
+
 pub fn error_box(details: &str) {
     let text = format!(
         "{}\n\n{details}",

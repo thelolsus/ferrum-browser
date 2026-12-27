@@ -103,7 +103,16 @@ fn sync_view_locked(app: &AppHandle, _turn: &std::sync::MutexGuard<'static, ()>)
     });
     if !url.is_empty() && !has_view {
         let proxy = if tor { Some(ensure_tor(app)?) } else { None };
-        engine::create(app, active, &url, top, bottom, proxy, muted)?;
+        if let Err(e) = engine::create(app, active, &url, top, bottom, proxy, muted) {
+            // Страницы нет — и грузить нечего: иначе вкладка «грузилась» бы вечно.
+            with(app, |b| {
+                if let Some(t) = b.tab_mut(active) {
+                    t.loading = false;
+                }
+            });
+            emit_now(app);
+            return Err(e);
+        }
         with(app, |b| {
             if let Some(t) = b.tab_mut(active) {
                 t.has_view = true;
@@ -134,6 +143,20 @@ pub(crate) fn discard_tab(app: &AppHandle, id: u32) {
     });
     if ok {
         let _ = engine::destroy(app, id);
+        drop(turn);
+        emit_now(app);
+    }
+}
+
+/// Закрыть страницу вкладки и открыть её заново по тому же адресу: прежняя замерла.
+#[cfg(desktop)]
+pub(crate) fn reopen_tab(app: &AppHandle, id: u32) {
+    let turn = views();
+    let had = with(app, |b| b.tab_mut(id).map(|t| std::mem::replace(&mut t.has_view, false)).unwrap_or(false));
+    if had {
+        let _ = engine::destroy(app, id);
+        // Откроется сразу, если вкладка на экране, иначе — когда к ней вернутся.
+        let _ = sync_view_locked(app, &turn);
         drop(turn);
         emit_now(app);
     }
@@ -559,6 +582,10 @@ pub fn on_tab_event(app: &AppHandle, id: u32, ev: TabEvent) {
     }
     let mut moved: Option<String> = None;
     let loaded = matches!(ev, TabEvent::Finished(_));
+    #[cfg(desktop)]
+    if matches!(ev, TabEvent::Started(_)) && !with(app, |b| b.is_tor(id)) {
+        desktop::guard(app, id);
+    }
     let snap = with(app, |b| {
         let tor_mode = b.tor_mode;
         let mut visit: Option<(String, String)> = None;

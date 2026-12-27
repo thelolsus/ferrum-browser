@@ -240,9 +240,9 @@ fn lang(app: &AppHandle) -> String {
 
 // ---------------------------------------------------------------- профиль WebView2
 
-/// Сколько живёт служебная страница после установки или включения расширения. Оно в это время
-/// запускается и открывает свою приветственную страницу; закрыть профилю единственную страницу
-/// под ним — и движок до перезапуска не загрузит в этом профиле ни одного сайта.
+/// Сколько живёт служебная страница, если расширения в это время запускаются: их поставили,
+/// включили или профиль только что открыт. Закрыть профилю единственную страницу под ними — и
+/// служба хранилища движка зависает: до перезапуска не откроется почти ни один сайт.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Выполняет действие с профилем сайтов в главном потоке и ждёт ответа движка.
@@ -253,6 +253,7 @@ async fn on_profile<T: Send + 'static>(
     f: impl FnOnce(ICoreWebView2Profile7, oneshot::Sender<Res<T>>) -> windows::core::Result<()> + Send + 'static,
 ) -> Res<T> {
     let (wv, temporary) = desktop::profile_view(app)?;
+    let starts = starts || first_touch(app);
     let (tx, rx) = oneshot::channel();
     wv.with_webview(move |pw| {
         let _ = (|| unsafe { f(pw.controller().CoreWebView2()?.cast::<ICoreWebView2_13>()?.Profile()?.cast()?, tx) })();
@@ -268,6 +269,12 @@ async fn on_profile<T: Send + 'static>(
         });
     }
     r.map_err(|_| "timeout".to_string())?.map_err(|_| "unsupported".to_string())?
+}
+
+/// Первое обращение к профилю за этот запуск: вместе с ним запускаются его расширения.
+fn first_touch(app: &AppHandle) -> bool {
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).insert(with(app, |b| b.profile.clone()))
 }
 
 unsafe fn ext_id(e: &ICoreWebView2BrowserExtension) -> windows::core::Result<String> {

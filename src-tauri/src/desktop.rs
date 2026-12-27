@@ -406,7 +406,140 @@ pub fn create(app: &AppHandle, id: u32, url: &str, top: f64, bottom: f64, tor: O
     })
     .map_err(err)?;
     // Команды выполняются в главном потоке по очереди: фильтр встанет раньше навигации.
-    wv.navigate(url).map_err(err)
+    wv.navigate(url).map_err(err)?;
+    if tor.is_none() {
+        guard(app, id);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- сторож замершей страницы
+//
+// Изредка (примерно один запуск из ста, чаще первый) у WebView2 при старте зависает служба
+// хранилища: любое обращение сайта к sessionStorage останавливает его страницу навсегда. Им
+// пользуется почти каждый сайт, поэтому «не открывается ничего», пока не перезапустишь браузер.
+// Перезапускать весь Ferrum незачем: движок сам поднимает завершённую службу заново.
+
+/// Когда после начала загрузки спрашивать страницу, жива ли она (промежутки).
+const GUARD_STEPS: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(6),
+    Duration::from_secs(12),
+];
+
+/// Присмотреть за страницей вкладки после начала загрузки. Новая загрузка начинает отсчёт заново.
+pub fn guard(app: &AppHandle, id: u32) {
+    static ROUNDS: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let rounds = || ROUNDS.lock().unwrap_or_else(|e| e.into_inner());
+    let my = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    rounds().insert(id, my);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for wait in GUARD_STEPS {
+            tokio::time::sleep(wait).await;
+            if rounds().get(&id) != Some(&my) {
+                return;
+            }
+            let Some(wv) = app.get_webview(&label(id)) else { break };
+            // Замороженная ради памяти вкладка и не должна отвечать.
+            let asleep = || hidden().get(&id).is_some_and(|(_, suspended)| *suspended);
+            if asleep() || answers(&wv).await || asleep() {
+                continue;
+            }
+            rescue(&app, id, &wv).await;
+        }
+        let mut r = rounds();
+        if r.get(&id) == Some(&my) {
+            r.remove(&id);
+        }
+    });
+}
+
+/// Отвечает ли страница: простейший скрипт должен выполниться быстро.
+async fn answers(wv: &tauri::Webview) -> bool {
+    matches!(tokio::time::timeout(Duration::from_secs(2), eval(wv, "1")).await, Ok(Some(_)))
+}
+
+/// Страница замерла. Виновата служба хранилища — перезапускаем её и открываем страницу заново.
+/// Занятую своим делом страницу не трогаем.
+async fn rescue(app: &AppHandle, id: u32, wv: &tauri::Webview) {
+    // Замерли сразу несколько вкладок — разбираемся по одной: первая починит всех.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = match ONE.try_lock() {
+        Ok(turn) => turn,
+        Err(_) => {
+            let turn = ONE.lock().await;
+            if answers(wv).await {
+                return;
+            }
+            turn
+        }
+    };
+    if storage_alive(app, id).await != Some(false) {
+        return;
+    }
+    let killed = match browser_pid(wv).await {
+        Some(pid) => crate::win::stop_engine_service(pid, "storage.mojom.StorageService"),
+        None => 0,
+    };
+    // Ответ на зависший вопрос страница получит с ошибкой, поэтому загружаем её с начала.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let how = if answers(wv).await {
+        let _ = wv.reload();
+        "reload"
+    } else {
+        crate::reopen_tab(app, id);
+        "reopen"
+    };
+    crate::win::note(app, &format!("storage service hung: stopped {killed}, tab {how}"));
+}
+
+/// Работает ли sessionStorage в профиле вкладки: проверяем на своей пустой странице, до сети
+/// дело не доходит. None — проверить не вышло.
+async fn storage_alive(app: &AppHandle, id: u32) -> Option<bool> {
+    let window = main_window(app).ok()?;
+    let page = WebviewUrl::CustomProtocol("wall://localhost/probe".parse().ok()?);
+    let b = WebviewBuilder::new(helper_label(), page).focused(false);
+    let b = site_profile(with_profile(b, app), crate::with(app, |b| b.engine_profile(id)));
+    let wv = {
+        let _turn = crate::views();
+        window.add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).ok()?
+    };
+    let _ = wv.hide();
+    let mut alive = None;
+    for _ in 0..20 {
+        // Пока наша страница не открылась, ответ — 0.
+        let asked = eval(&wv, "location.host === 'wall.localhost' ? sessionStorage.length + 1 : 0");
+        match tokio::time::timeout(Duration::from_secs(3), asked).await {
+            Ok(Some(n)) if n == "0" => tokio::time::sleep(Duration::from_millis(150)).await,
+            Ok(Some(_)) => {
+                alive = Some(true);
+                break;
+            }
+            Ok(None) => break,
+            Err(_) => {
+                alive = Some(false);
+                break;
+            }
+        }
+    }
+    let _turn = crate::views();
+    let _ = wv.close();
+    alive
+}
+
+async fn browser_pid(wv: &tauri::Webview) -> Option<u32> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    wv.with_webview(move |pw| {
+        let mut pid = 0u32;
+        let ok = unsafe { pw.controller().CoreWebView2().and_then(|c| c.BrowserProcessId(&mut pid)) }.is_ok();
+        let _ = tx.send(Some(pid).filter(|p| ok && *p != 0));
+    })
+    .ok()?;
+    tokio::time::timeout(Duration::from_secs(3), rx).await.ok()?.ok()?
 }
 
 /// Работа с WebView2 напрямую: то, чего нет в Tauri.
